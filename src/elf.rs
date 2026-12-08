@@ -21,9 +21,9 @@
 //! `Elf64_Phdr`, `Elf64_Shdr` and `Elf64_Sym` structure definitions and their
 //! 32-bit counterparts.
 
+use ::core::fmt;
 use alloc::string::String;
 use alloc::vec::Vec;
-use core::fmt;
 
 /// Why an ELF file could not be read.
 #[derive(Debug, Clone, PartialEq, Eq)]

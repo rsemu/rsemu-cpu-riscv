@@ -59,8 +59,8 @@
 //!
 //! ```
 //! use std::sync::Arc;
-//! use rsemu::core::space::{AddressSpace, RamStore, Region};
-//! use rsemu::cpu::riscv::{Config, Hart};
+//! use rsemu_core::space::{AddressSpace, RamStore, Region};
+//! use rsemu_cpu_riscv::{Config, Hart};
 //!
 //! // 64 KiB of RAM at 0, holding `addi a0, x0, 42`.
 //! let ram = Arc::new(RamStore::new(0x1_0000));
@@ -92,6 +92,42 @@
 //! with attribution — see `docs/cpu/riscv.md`. Nothing else was consulted; in
 //! particular no emulator source of any licence was opened for any part of
 //! this core.
+
+#![cfg(feature = "cpu-riscv")]
+#![cfg_attr(not(feature = "std"), no_std)]
+#![cfg_attr(docsrs, feature(doc_cfg))]
+
+extern crate alloc;
+
+// Path-preserving imports (rsemu docs/split/design.md §1.1). The code here
+// moved out of the rsemu monolith and still names `crate::core::…`,
+// `crate::dev::…` and so on; these resolve those paths to the crates that
+// hold them now. Transitional: the paths can be rewritten to the direct form
+// at leisure.
+#[allow(unused_imports)]
+use rsemu_core as core;
+#[allow(unused_imports)]
+use rsemu_core::host;
+#[allow(unused_imports)]
+use rsemu_core::machine;
+#[cfg(feature = "rsemu-float")]
+#[allow(unused_imports)]
+use rsemu_float as float;
+#[cfg(feature = "rsemu-ir")]
+#[allow(unused_imports)]
+use rsemu_ir as ir;
+#[cfg(feature = "rsemu-jit")]
+#[allow(unused_imports)]
+use rsemu_jit as jit;
+#[allow(unused_imports)]
+pub(crate) mod cpu {
+    pub(crate) use crate as riscv;
+}
+#[allow(unused_imports)]
+pub(crate) mod dev {
+    pub(crate) use rsemu_core::dev::*;
+    pub(crate) use rsemu_core::dt::fdt;
+}
 
 pub mod csr;
 pub mod disasm;
@@ -1072,7 +1108,7 @@ impl Hart {
     // takes the runtime without the RISC-V lift — which the sweep's random
     // feature combinations do draw, and `dead_code` is denied.
     #[cfg(all(test, feature = "cpu-riscv-lift", feature = "jit"))]
-    pub(super) fn has_shadow(&self) -> bool {
+    pub(crate) fn has_shadow(&self) -> bool {
         self.session.lock().tlb.has_shadow()
     }
 
@@ -2532,7 +2568,7 @@ impl WireSink for ResetPin {
 /// implements.
 #[must_use]
 pub fn describe_isa() -> String {
-    use core::fmt::Write as _;
+    use ::core::fmt::Write as _;
     let mut out = String::new();
     for insn in isa::TABLE {
         let _ = writeln!(

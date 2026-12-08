@@ -50,8 +50,8 @@
 //! Every new encoding's unit test compares against what GNU `as` assembles
 //! for the mnemonic — a black-box use of the tool.
 
+use ::core::fmt;
 use alloc::vec::Vec;
-use core::fmt;
 
 /// The register width a core is configured for.
 ///

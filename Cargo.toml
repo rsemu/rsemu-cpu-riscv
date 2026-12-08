@@ -1,0 +1,127 @@
+[package]
+name          = "rsemu-cpu-riscv"
+version       = "0.1.0"
+edition       = "2024"
+# The floor rsemu holds to (its Cargo.toml says why); CI builds on it.
+rust-version  = "1.91"
+authors       = ["Karpeles Lab Inc."]
+license       = "MIT"
+description   = "RISC-V CPU core for the rsemu emulator"
+repository    = "https://github.com/rsemu/rsemu-cpu-riscv"
+homepage      = "https://github.com/rsemu/rsemu"
+readme        = "README.md"
+keywords      = ["emulator", "emulation", "no_std"]
+categories    = ["emulators", "no-std"]
+# What ships is what a dependent compiles: `src/` and the files it
+# `include_str!`s. Tests, docs, scripts and CI stay in the repository, and so
+# do the in-tree unit-test files, which only `cfg(test)` declares.
+exclude = [
+    "/.github",
+    "/docs",
+    "/scripts",
+    "/tests",
+    "/fuzz",
+    "/benches",
+    "/CLAUDE.md",
+    "/release-plz.toml",
+    "/CHANGELOG.md",
+    "/src/**/tests.rs",
+    "/src/**/tests/",
+    "/src/**/tests_*.rs",
+    "/src/**/*tests.rs",
+    "/src/**/conformance.rs",
+    "/machines/tests",
+]
+
+[dependencies]
+rsemu-float = { version = "0.1", default-features = false, optional = true }
+rsemu-core = { version = "0.1", default-features = false }
+rsemu-ir = { version = "0.1", default-features = false, optional = true }
+rsemu-jit = { version = "0.1", default-features = false, optional = true }
+
+[dev-dependencies]
+rsemu-core = { version = "0.1", features = ["test-support"] }
+
+[features]
+# `std` is a default feature, as in rsemu: `--no-default-features` is the
+# `no_std` build. A dependent names exactly the components it wants; every
+# component feature has the same name as in rsemu, and a name that belongs to
+# another rsemu crate is forwarded to it (docs/split/design.md §3).
+default = ["std", "cpu-riscv"]
+
+# The RISC-V core (src/cpu/riscv): an RV64GC interpreter — RV64I/RV32I with
+# M, A, F, D, Zicsr, Zifencei and C — plus the machine/supervisor/user
+# privileged architecture, Sv39/Sv32 paging with a software TLB, and PMP. The
+# `F`/`D` extensions are implemented in **software** IEEE-754 (`ROADMAP.md`
+# §9.1), so guest floating point is bit-reproducible across hosts. RV32 is a
+# construction property rather than a build flag, so one build runs both. Adds
+# no dependencies and is `no_std + alloc`.
+cpu-riscv = ["rsemu-float", "rsemu-float/float"]
+
+# The RISC-V IR frontend (src/cpu/riscv/lift.rs): lifting guest instructions
+# into `ir::Block`s — the first frontend for the translation IR, and the half
+# of ROADMAP.md §9 that faces a guest. A documented subset of RV64I, done
+# exactly: LUI/AUIPC, every register-immediate and register-register integer
+# ALU operation including the RV64 `*W` word forms, every load and store, the
+# six conditional branches, JAL and JALR. It reads the same declarative rows in
+# `isa.rs` that decode and the disassembler read, so there is still one
+# description of the instruction set and not a second.
+#
+# Deliberately **not** here: M, A, F, D, the CSR instructions, the privileged
+# instructions, both fences, and RV32 — each of those ends the block with a
+# terminator that hands the PC back to the interpreter, which stays the oracle
+# (CLAUDE.md, "CPU cores"). No block chaining and no host code generation
+# either; a backend that lowers these blocks lives in `jit/`, above the `std`
+# line. Needs `cpu-riscv` for the core and `ir` for the block types. Adds no
+# dependencies and is `no_std + alloc`.
+cpu-riscv-lift = ["cpu-riscv", "rsemu-ir", "rsemu-ir/ir", "rsemu-float", "rsemu-float/float"]
+
+# `jit`'s `jit`, forwarded: the code here names it.
+jit = ["rsemu-jit", "rsemu-jit/jit", "rsemu-ir", "rsemu-ir/ir"]
+
+# `jit`'s `jit-arm64`, forwarded: the code here names it.
+jit-arm64 = ["rsemu-jit", "rsemu-jit/jit-arm64", "jit", "std", "rsemu-ir", "rsemu-ir/ir"]
+
+# `jit`'s `jit-wasm`, forwarded: the code here names it.
+jit-wasm = ["rsemu-jit", "rsemu-jit/jit-wasm", "jit", "rsemu-ir", "rsemu-ir/ir"]
+
+# `jit`'s `jit-x86`, forwarded: the code here names it.
+jit-x86 = ["rsemu-jit", "rsemu-jit/jit-x86", "jit", "std", "rsemu-ir", "rsemu-ir/ir"]
+
+# Pulls in `std`. Without it the crate is `no_std + alloc`, which CI builds on
+# every commit — the emulation core must never depend on `std` (ROADMAP.md §0).
+std = ["rsemu-core/std", "rsemu-float?/std", "rsemu-ir?/std", "rsemu-jit?/std"]
+
+# `core`'s `trace`, forwarded: the code here names it.
+trace = ["rsemu-core/trace"]
+
+# The optional dependency on `rsemu-float`, turned on by the features that need it.
+rsemu-float = ["dep:rsemu-float"]
+
+# The optional dependency on `rsemu-ir`, turned on by the features that need it.
+rsemu-ir = ["dep:rsemu-ir"]
+
+# The optional dependency on `rsemu-jit`, turned on by the features that need it.
+rsemu-jit = ["dep:rsemu-jit"]
+
+[lints.rust]
+# Scoped `#[allow(unsafe_code)]` only in the subsystems rsemu's CLAUDE.md lists.
+unsafe_code       = "deny"
+missing_docs      = "warn"
+unreachable_pub   = "warn"
+
+[lints.clippy]
+# Guest arithmetic wraps by definition, so the intent is spelled out at every
+# site rather than inherited from the build profile.
+arithmetic_side_effects = "allow"
+
+# See rsemu's Cargo.toml: full DWARF makes the test binaries enormous.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]

@@ -334,7 +334,7 @@ fn a_register_shift_masks_its_amount_to_the_register_width() {
         l.block
             .insts()
             .iter()
-            .position(|i| core::ptr::eq(i, and))
+            .position(|i| ::core::ptr::eq(i, and))
             .unwrap(),
     )[1];
     let def = l

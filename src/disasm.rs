@@ -16,10 +16,10 @@
 //! what a core with `C` alone decodes; the `_with` ones take an [`isa::Zc`],
 //! which is what a hart hands over for its own listings.
 
+use ::core::fmt;
 use alloc::format;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
-use core::fmt;
 
 use super::csr;
 use super::isa::{self, Fmt, Op, Xlen};

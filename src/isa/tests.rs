@@ -215,7 +215,7 @@ fn thirty_two_bit_encodings_are_recognised_by_their_low_bits() {
 fn same(a: Option<&'static Insn>, b: Option<&'static Insn>) -> bool {
     match (a, b) {
         (None, None) => true,
-        (Some(a), Some(b)) => core::ptr::eq(a, b),
+        (Some(a), Some(b)) => ::core::ptr::eq(a, b),
         _ => false,
     }
 }
