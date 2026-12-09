@@ -1,5 +1,10 @@
 # rsemu-cpu-riscv
 
+[![CI](https://github.com/rsemu/rsemu-cpu-riscv/actions/workflows/ci.yml/badge.svg)](https://github.com/rsemu/rsemu-cpu-riscv/actions/workflows/ci.yml)
+[![crates.io](https://img.shields.io/crates/v/rsemu-cpu-riscv.svg)](https://crates.io/crates/rsemu-cpu-riscv)
+[![docs.rs](https://img.shields.io/docsrs/rsemu-cpu-riscv)](https://docs.rs/rsemu-cpu-riscv)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
 RISC-V CPU core for the rsemu emulator.
 
 Part of [rsemu](https://github.com/rsemu/rsemu), a multiplatform emulator in
