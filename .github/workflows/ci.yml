@@ -22,4 +22,11 @@ jobs:
       # aarch64-jit workflow, whose --lib filter matched nothing once the
       # engine left rsemu.
       arm64-tests: cargo test --release --all-features --lib engine
+      # Two harts on two host threads, racing LR/SC and the AMOs, executed on
+      # the threaded wasm target, where core::sync's wasm backend runs. Moved
+      # from rsemu's wasm-threads job with the test.
+      wasm-threads-tests: |
+        cargo test --no-default-features \
+          --features std,cpu-riscv,rsemu-core/wasm-threads \
+          --test riscv_amo_atomicity -- --test-threads=1
 
