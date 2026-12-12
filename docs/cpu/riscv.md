@@ -55,10 +55,10 @@ accesses trap, because the Kendryte SDK's trap handler emulates them.
 
 RVWMO (RISC-V Weak Memory Ordering) is specified in Volume 1, Chapter 14. It
 matters for parallel translated execution: see
-[`../techniques/memory-models.md`](../techniques/memory-models.md) for how
+[`../techniques/memory-models.md`](https://github.com/rsemu/rsemu-ir/blob/master/docs/techniques/memory-models.md) for how
 barrier lowering is assigned to the frontend lifter.
 
 ## Validation
 
 `riscv-tests` (BSD-3, UC Regents — verified), `riscv-arch-test`, and RISCOF.
-See [`../testing/conformance-suites.md`](../testing/conformance-suites.md).
+See [`../testing/conformance-suites.md`](https://github.com/rsemu/rsemu/blob/master/docs/testing/conformance-suites.md).
