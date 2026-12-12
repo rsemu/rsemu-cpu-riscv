@@ -10,6 +10,14 @@ rsemu 0.0.29. For the history of this code before 0.1.0, see
 [rsemu's changelog](https://github.com/rsemu/rsemu/blob/master/CHANGELOG.md).
 
 ## [Unreleased]
+## [0.2.1](https://github.com/rsemu/rsemu-cpu-riscv/compare/v0.2.0...v0.2.1) - 2026-12-12
+
+### Other
+
+- point links that left with the split at their homes
+- move the RISC-V AMO atomicity and lift differential tests from rsemu
+- run the translated engine's tests on a native aarch64 runner
+- point the usage snippet at the 0.2 series
 ## [0.2.0](https://github.com/rsemu/rsemu-cpu-riscv/compare/v0.1.0...v0.2.0) - 2026-12-11
 
 ### Other
