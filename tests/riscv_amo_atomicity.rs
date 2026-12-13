@@ -49,6 +49,11 @@
 //! `2N` is a run where the host scheduler never let the two harts collide, and
 //! it proves nothing whichever way the atomic counter came out.
 //!
+//! With `ram-wide`, a separate test races `AMOSWAP.W` against a plain
+//! release store. The bus lock alone cannot exclude the release, so this
+//! needs the aligned host compare-exchange in `RamStore::update_value`.
+//! Without that feature, word-sized guest RAM accesses can tear.
+//!
 //! # Measured, debug build, two host threads
 //!
 //! The numbers, the method and the failure *rate* are in
@@ -351,9 +356,8 @@ fn interleaved(words: &[u32]) -> Outcome {
 
 /// Both harts on two host threads: the shape `ThreadingMode::Parallel` gives
 /// them.
-fn concurrent(words: &[u32]) -> Outcome {
-    let space = space(words);
-    let harts = [hart(&space, FIRST_AT, 0), hart(&space, SECOND_AT, 1)];
+fn run_concurrently(space: &Arc<AddressSpace>, words: &[u32]) -> [Arc<Hart>; 2] {
+    let harts = [hart(space, FIRST_AT, 0), hart(space, SECOND_AT, 1)];
     let parks = [park(words, FIRST_AT), park(words, SECOND_AT)];
     let ceiling = ceiling(words);
     std::thread::scope(|s| {
@@ -370,6 +374,12 @@ fn concurrent(words: &[u32]) -> Outcome {
             });
         }
     });
+    harts
+}
+
+fn concurrent(words: &[u32]) -> Outcome {
+    let space = space(words);
+    run_concurrently(&space, words);
     outcome(&space)
 }
 
@@ -424,6 +434,10 @@ fn instruction_boundary_interleaving_never_loses_a_reserved_update() {
         out.plain < 2 * N,
         "the two programs never interleaved, so the run proves nothing"
     );
+    assert!(
+        out.bus > 4 * N,
+        "the fixed interleaving must force at least one retry"
+    );
     assert_eq!(out.atomic, 2 * N, "an update was lost on one host thread");
 }
 
@@ -439,14 +453,49 @@ fn instruction_boundary_interleaving_never_loses_a_reserved_update() {
 fn concurrent_harts_never_lose_a_reserved_update() {
     let out = concurrent(&llsc_program());
     report("concurrent lr/sc", &out);
-    assert!(
-        out.bus > 4 * N,
-        "both halves of every pair take the bus, and a contended run retries \
-         some of the store-conditionals on top"
-    );
+    // The host can run both loops in sequence. Each successful increment
+    // takes two bus transactions, and each retry adds another pair.
+    assert!(out.bus >= 4 * N, "both halves of each pair take the bus");
+    assert_eq!(out.bus % 2, 0, "a retry must execute both halves");
     assert_eq!(
         out.atomic,
         2 * N,
         "two store-conditionals on one reservation both succeeded"
     );
+}
+
+/// Each hart tries to take the lock N times. A busy lock skips the critical
+/// section, so losing a release leaves the lock set and fails the final
+/// check without making the guest spin. Count successes in private registers
+/// and compare their sum with the shared counter the lock protects.
+///
+/// RISC-V Unprivileged ISA, "A" extension (AMOSWAP and aq) and RV32I
+/// (FENCE). Acquire with AMOSWAP.W.AQ, release with FENCE RW,W and SW.
+#[cfg(feature = "ram-wide")]
+#[test]
+fn amoswap_racing_a_plain_store_preserves_every_release() {
+    let mut words = prologue();
+    words.push(addi(A6, 0, 0)); // acquisitions on this hart
+    words.push(amo_w(0b00001, A1, A0, A5) | (1 << 26)); // try: amoswap.w.aq a5, a1, (a0)
+    words.push(bne(A5, 0, 7 * 4)); // busy: skip to next
+    words.extend_from_slice(&plain_body());
+    words.push(addi(A6, A6, 1));
+    words.push(0x0310_000f); // fence rw,w
+    words.push(sw(0, A0, 0)); // unlock
+    words.push(addi(A2, A2, -1)); // next
+    words.push(bne(A2, 0, -9 * 4)); // try
+    words.push(PARK);
+
+    let space = space(&words);
+    let harts = run_concurrently(&space, &words);
+    let acquired = harts[0].x(A6) + harts[1].x(A6);
+    let out = outcome(&space);
+    println!(
+        "concurrent amoswap: {acquired} acquisitions in {} tries",
+        out.bus
+    );
+    assert_eq!(out.bus, 2 * N, "every attempt must execute the AMO");
+    assert!(acquired > 0, "the lock starts free");
+    assert_eq!(out.atomic, 0, "an AMO overwrote the owner's release");
+    assert_eq!(out.plain, acquired, "two harts entered the lock together");
 }

@@ -92,6 +92,9 @@ jit-x86 = ["rsemu-jit", "rsemu-jit/jit-x86", "jit", "std", "rsemu-ir", "rsemu-ir
 # every commit — the emulation core must never depend on `std` (ROADMAP.md §0).
 std = ["rsemu-core?/std", "rsemu-float?/std", "rsemu-ir?/std", "rsemu-jit?/std"]
 
+# Exercise AMOs racing ordinary word stores in tests/riscv_amo_atomicity.rs.
+ram-wide = ["rsemu-core?/ram-wide"]
+
 # `core`'s `trace`, forwarded: the code here names it.
 trace = ["rsemu-core?/trace"]
 
