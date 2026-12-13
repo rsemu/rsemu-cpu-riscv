@@ -1966,7 +1966,7 @@ pub static CLASS: DeviceClass = DeviceClass {
 ///
 /// If another family already claimed one of the classes or migration steps.
 pub fn register(c: &mut crate::machine::Catalog) -> crate::core::Result<()> {
-    c.family("cpu-riscv", |c| {
+    c.versioned_family("cpu-riscv", crate::VERSION, |c| {
         #[cfg(all(feature = "cpu-riscv-lift", feature = "jit"))]
         c.add_trace_hook(trace::HOOK);
         c.add_gdb_arch(&gdb::RISCV);
