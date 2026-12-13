@@ -207,6 +207,13 @@ impl State {
 }
 
 impl State {
+    /// Forget the load as well as its address. A new address space can
+    /// have no monitor slot available to reject an old local claim.
+    pub(super) fn clear_local_reservation(&mut self) {
+        self.reservation = None;
+        self.reserved_read = None;
+    }
+
     /// The reset state for a given configuration.
     pub(super) fn new(cfg: &Config) -> State {
         State {
@@ -1180,9 +1187,18 @@ impl<'a> Exec<'a> {
     /// `kind` selects the set; the context is the same for both, because
     /// `effective_priv` distinguishes a fetch from everything else and nothing
     /// finer.
+    ///
+    /// A second registered CPU requires the RAM commit guard on stores and
+    /// paired-write sequence checks on loads. A raw host pointer bypasses
+    /// both. Withhold the plans at each block entry because a cached page
+    /// can outlive the transition. Native code still runs and calls the
+    /// ordinary memory helpers for each access.
     #[cfg(all(feature = "cpu-riscv-lift", feature = "jit"))]
     pub(super) fn mem_plan(&mut self, kind: Access) -> Option<rsemu_jit::MemPlan> {
         use rsemu_ir::AccessKind;
+        if self.space.monitor().is_shared() {
+            return None;
+        }
         let set = match kind {
             Access::Load => AccessKind::Load,
             Access::Store => AccessKind::Store,
@@ -1214,6 +1230,9 @@ impl<'a> Exec<'a> {
     /// redirected to the same privilege.
     #[cfg(all(feature = "cpu-riscv-lift", feature = "jit"))]
     pub(super) fn mem_plans(&mut self) -> Option<(rsemu_jit::MemPlan, rsemu_jit::MemPlan)> {
+        if self.space.monitor().is_shared() {
+            return None;
+        }
         let mode = self.effective_priv(Access::Load);
         debug_assert_eq!(mode, self.effective_priv(Access::Store));
         let translating = mmu::translation_active(&self.st.csrs, mode);
@@ -1276,11 +1295,9 @@ impl<'a> Exec<'a> {
             debug_assert!(false, "an inlined store used an entry that holds no RAM");
             return;
         };
-        // The **global** monitor, which an inlined store would otherwise walk
-        // straight past: it is broken by `SpaceView::write_span` and this store
-        // never went through one. A sibling's reservation surviving a store
-        // because the store happened to be compiled is the same defect in a
-        // faster wrapper, and 99.8% of this core's stores are compiled.
+        // Even a lone CPU can write its own reservation through a
+        // different virtual address. In shared mode the ordinary memory
+        // helper covers the whole write under the monitor guard instead.
         self.space.monitor().note_store(phys, bytes);
         self.note_write(phys);
     }
@@ -1630,8 +1647,7 @@ impl<'a> Exec<'a> {
 
     /// Give up the reservation, in both monitors.
     fn drop_reservation(&mut self) {
-        self.st.reservation = None;
-        self.st.reserved_read = None;
+        self.st.clear_local_reservation();
         if let Some(monitor) = self.monitor {
             monitor.clear();
         }

@@ -2683,6 +2683,16 @@ fn both_plans_at_once_are_the_two_plans_asked_one_at_a_time() {
                                 !::core::ptr::eq(l.set.base, s.set.base),
                                 "one set was published as both"
                             );
+
+                            // Bench has no Hart to claim its own slot.
+                            let _own = MonitorSlot::new(Arc::clone(space), 3).unwrap();
+                            // The same warm shadow must stay private even after
+                            // the second registration is released.
+                            let sibling = MonitorSlot::new(Arc::clone(space), 3).unwrap();
+                            drop(sibling);
+                            assert!(host.load_plan().is_none());
+                            assert!(host.store_plan().is_none());
+                            assert!(matches!(host.mem_plans(), (None, None)));
                         }
                         (loads, stores)
                     } else {
@@ -2746,50 +2756,74 @@ fn a_slot_write_is_a_store_into_the_published_array_and_nothing_else() {
 }
 
 #[test]
-fn an_inlined_store_breaks_a_siblings_reservation_too() {
-    // The other half, and the one SMP needs.
-    // [`an_inlined_store_breaks_a_reservation_it_lands_in`] proves a
-    // compiled store breaks the *storing* hart's own reservation; this one
-    // proves it reaches the **global** monitor, where a sibling hart's
-    // reservation lives. An inlined store never calls
-    // `SpaceView::write_span`, so `Exec::note_fast_store` has to tell the
-    // monitor itself — and 99.8% of this core's stores are inlined.
-    //
-    // The sibling is a bare `MonitorSlot` rather than a second hart because
-    // what is under test is the hook, not the interleaving: a registration
-    // on the same space is exactly what a second hart would hold.
-    let mut jit = bare_store().with_host_code();
-    // Warm the loop first, so the stores in the budget under test come out
-    // of generated code rather than out of the interpreter.
-    for _ in 0..8 {
-        jit.advance(10_000);
+fn reattaching_one_cpu_drops_its_reservation_without_entering_shared_mode() {
+    let program = [
+        0x0000_13b7, // lui x7, 1
+        0x1003_b2af, // lr.d x5, (x7)
+        0x1863_b42f, // sc.d x8, x6, (x7)
+    ];
+    let cpu = hart(Engine::JitHost, &program);
+    let space = cpu.space().unwrap();
+    cpu.step();
+    cpu.step();
+    assert_eq!(space.monitor().outstanding(), 1);
+
+    cpu.attach_space(Arc::clone(&space));
+    assert_eq!(space.monitor().outstanding(), 0);
+    assert!(space.monitor().has_registrations());
+    assert!(!space.monitor().is_shared());
+    assert!(cpu.session.lock().state.reservation.is_none());
+    cpu.step();
+    assert_eq!(cpu.x(8), 1, "the old reservation survived reattachment");
+
+    drop(cpu);
+    assert!(!space.monitor().has_registrations());
+}
+
+#[test]
+fn a_warm_block_switches_to_shared_ram_accesses_when_a_sibling_joins() {
+    for engine in [Engine::Jit, Engine::JitHost] {
+        let jit = hart(engine, &FAR_LOOP);
+        let interp = hart(Engine::Interp, &FAR_LOOP);
+        let space = jit.space().expect("the hart has a space");
+        // Warm both shadow sets and the compiled loop before a second
+        // registration. Joining the space leaves its mappings unchanged.
+        for _ in 0..4 {
+            assert_eq!(jit.run_budget(4096), interp.run_budget(4096));
+        }
+        let before = jit.jit_stats().expect("a translated hart");
+        let native = engine == Engine::JitHost && HOST_COMPILES;
+        if native {
+            assert!(
+                before.fast_loads > 0 && before.fast_stores > 0,
+                "{before:?}"
+            );
+        }
+
+        let sibling = MonitorSlot::new(Arc::clone(&space), 3).expect("a free slot");
+        sibling.reserve(0x1050); // FAR_LOOP's scratch word
+        assert!(sibling.holds());
+        assert_eq!(jit.run_budget(4096), interp.run_budget(4096));
+        assert!(!sibling.holds(), "the store missed the global monitor");
+        assert_eq!(jit.pc(), interp.pc());
+        assert_eq!(jit.cycles(), interp.cycles());
+        assert_eq!(
+            jit.x(28),
+            interp.x(28),
+            "scratch word read back by the loop"
+        );
+
+        let after = jit.jit_stats().expect("a translated hart");
+        assert!(after.blocks > before.blocks);
+        if native {
+            assert!(
+                after.compiled > before.compiled,
+                "the loop left native code"
+            );
+        }
+        assert_eq!(after.fast_loads, before.fast_loads);
+        assert_eq!(after.fast_stores, before.fast_stores);
     }
-    let before = jit.fast_stores();
-
-    let sibling = MonitorSlot::new(Arc::clone(&jit.space), 3).expect("the space has a free slot");
-    // `BARE_STORE` stores to `x7` = 0x800, and with no translation active
-    // that is also the physical address.
-    sibling.reserve(0x800);
-    assert!(sibling.holds(), "the reservation was taken");
-    jit.advance(10_000);
-
-    #[cfg(any(
-        all(feature = "jit-x86", target_os = "linux", target_arch = "x86_64"),
-        all(
-            feature = "jit-arm64",
-            any(target_os = "linux", target_os = "macos"),
-            target_arch = "aarch64"
-        )
-    ))]
-    assert!(
-        jit.fast_stores() > before,
-        "no store was inlined in the budget under test"
-    );
-    let _ = before;
-    assert!(
-        !sibling.holds(),
-        "a compiled store left a sibling's reservation standing, so its              `sc.d` would succeed against a word this hart had already              overwritten"
-    );
 }
 
 #[test]

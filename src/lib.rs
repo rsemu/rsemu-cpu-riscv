@@ -467,6 +467,13 @@ pub enum Engine {
     /// collapsed this becomes the obvious default, and it stays selectable
     /// from one binary in the meantime — which is what made the comparison
     /// above possible at all.
+    ///
+    /// Attach CPUs to the same address space before starting parallel
+    /// workers. Once two CPUs have registered with its exclusive monitor,
+    /// native blocks use the CPU's memory helpers for loads and stores,
+    /// even after a CPU detaches. This protects shared RAM only among
+    /// participants in that monitor. A core without a monitor slot or
+    /// on a different space can share the backing RAM undetected.
     #[cfg(all(feature = "cpu-riscv-lift", feature = "jit"))]
     #[cfg_attr(docsrs, doc(cfg(all(feature = "cpu-riscv-lift", feature = "jit"))))]
     JitHost,
@@ -935,9 +942,11 @@ impl Hart {
     /// Give the hart the address space it executes from.
     pub fn attach_space(&self, space: Arc<AddressSpace>) {
         let mut session = self.session.lock();
-        // The old registration goes back to the old space as this is replaced;
-        // a reservation held over a change of address space is meaningless
-        // anyway.
+        // Release first. Reattaching this CPU to the same space with
+        // two overlapping slots would put a single-CPU machine into
+        // shared mode permanently.
+        session.state.clear_local_reservation();
+        drop(session.monitor.take());
         session.monitor = MonitorSlot::new(Arc::clone(&space), RESERVATION_SHIFT);
         session.space = Some(space);
         // Everything derived from the old space is now about the wrong one:
