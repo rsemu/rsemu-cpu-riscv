@@ -17,7 +17,7 @@
 //! | CSRs, privilege modes, trap causes, interrupt lines | [`csr`] |
 //! | Sv39/Sv32 walk, PMP, the software TLB | [`mmu`] |
 //! | stretches, sleep skipping, coupling, the Hazard3's pins | `sched` |
-//! | software IEEE-754 binary32 and binary64 | [`crate::float`] |
+//! | software IEEE-754 binary32 and binary64 | [`rsemu_float`] |
 //! | the `riscv-tests` runner and its ELF loader | `conformance`, [`elf`] |
 //!
 //! **RV64I and RV32I are the same core**, selected by [`Config::xlen`] — a
@@ -46,10 +46,10 @@
 //!
 //! `ROADMAP.md` §9.1 names a software IEEE-754 implementation as a deliverable
 //! rather than an assumption, because guest floating point executed on host
-//! floating point cannot be bit-identical across hosts. [`crate::float`] is
+//! floating point cannot be bit-identical across hosts. [`rsemu_float`] is
 //! that implementation — it is shared with every other guest rather than owned
 //! by this core, and RISC-V's rules reach it as
-//! [`Env::RISCV`](crate::float::Env::RISCV) — and there is **no host-float
+//! [`Env::RISCV`](rsemu_float::Env::RISCV) — and there is **no host-float
 //! path in this core at all** —
 //! not even behind a flag — so `F` and `D` results, including NaN payloads,
 //! subnormals and the sticky `fcsr` flags, are reproducible on x86, AArch64
@@ -102,36 +102,6 @@ extern crate alloc;
 /// Package version of this crate, for recording the build alongside a snapshot.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
-// Path-preserving imports (rsemu docs/split/design.md §1.1). The code here
-// moved out of the rsemu monolith and still names `crate::core::…`,
-// `crate::dev::…` and so on; these resolve those paths to the crates that
-// hold them now. Transitional: the paths can be rewritten to the direct form
-// at leisure.
-#[allow(unused_imports)]
-use rsemu_core as core;
-#[allow(unused_imports)]
-use rsemu_core::host;
-#[allow(unused_imports)]
-use rsemu_core::machine;
-#[cfg(feature = "rsemu-float")]
-#[allow(unused_imports)]
-use rsemu_float as float;
-#[cfg(feature = "rsemu-ir")]
-#[allow(unused_imports)]
-use rsemu_ir as ir;
-#[cfg(feature = "rsemu-jit")]
-#[allow(unused_imports)]
-use rsemu_jit as jit;
-#[allow(unused_imports)]
-pub(crate) mod cpu {
-    pub(crate) use crate as riscv;
-}
-#[allow(unused_imports)]
-pub(crate) mod dev {
-    pub(crate) use rsemu_core::dev::*;
-    pub(crate) use rsemu_core::dt::fdt;
-}
-
 pub mod csr;
 pub mod disasm;
 pub mod elf;
@@ -181,21 +151,21 @@ use alloc::string::{String, ToString};
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 
-use crate::core::device::{
+use rsemu_core::device::{
     DebugTranslation, Device, DeviceClass, ExportId, Initiator, PropertySpec, RealizeCtx,
     ResetKind, SinkPin,
 };
-use crate::core::error::{Error, Result};
-use crate::core::exec::{Exit, ExitMask, ExitingCore, Run};
-use crate::core::props::{Props, ValueKind};
-use crate::core::registry::Registry;
-use crate::core::sched::{Budget, Consumed, ExitFlag, LiveCounter, Peers, Stops, TickCursor};
-use crate::core::space::{AddressSpace, MemAttrs, MonitorSlot, RequesterId};
-use crate::core::spin;
-use crate::core::state::{ChunkReader, ChunkWriter, Sink, Source};
-use crate::core::sync::{self, AtomicU32, AtomicU64, LockRank, Ordering};
-use crate::core::value::Width;
-use crate::core::wire::{FanIn, Level, Resolve, WireId, WireSink, WireSource};
+use rsemu_core::error::{Error, Result};
+use rsemu_core::exec::{Exit, ExitMask, ExitingCore, Run};
+use rsemu_core::props::{Props, ValueKind};
+use rsemu_core::registry::Registry;
+use rsemu_core::sched::{Budget, Consumed, ExitFlag, LiveCounter, Peers, Stops, TickCursor};
+use rsemu_core::space::{AddressSpace, MemAttrs, MonitorSlot, RequesterId};
+use rsemu_core::spin;
+use rsemu_core::state::{ChunkReader, ChunkWriter, Sink, Source};
+use rsemu_core::sync::{self, AtomicU32, AtomicU64, LockRank, Ordering};
+use rsemu_core::value::Width;
+use rsemu_core::wire::{FanIn, Level, Resolve, WireId, WireSink, WireSource};
 
 use csr::{Csrs, Extensions, Lines, Part, Priv, irq};
 use exec::{Exec, State};
@@ -593,7 +563,7 @@ struct Session {
     spin: spin::Watch,
     /// The idle-loop tracker (`core::idle`): derived, like `spin` — never
     /// saved, restarted every budget — and enabled with `idle-skip`.
-    idle: crate::core::idle::Tracker<exec::IdleSnap>,
+    idle: rsemu_core::idle::Tracker<exec::IdleSnap>,
     /// What the interpreter has decoded lately, keyed on the encoding
     /// ([`isa::DecodeCache`]). Derived state, and unlike the TLB it is about
     /// no address space and no guest state at all, so nothing ever has to
@@ -642,7 +612,7 @@ pub struct Hart {
     /// The instance named by `timer = …`, if a machine file named one. Held as
     /// a path rather than a handle because two-phase construction forbids
     /// reaching a sibling from `new`; it is resolved at bind, through
-    /// [`BindCtx::export_cell`](crate::machine::BindCtx::export_cell).
+    /// [`BindCtx::export_cell`](rsemu_core::machine::BindCtx::export_cell).
     timer: Option<String>,
     lines: Arc<Lines>,
     session: sync::Mutex<Session>,
@@ -718,7 +688,7 @@ impl Hart {
                     skipped: 0,
                     timing: Timing::default(),
                     spin: spin::Watch::new(cfg.requester),
-                    idle: crate::core::idle::Tracker::new(),
+                    idle: rsemu_core::idle::Tracker::new(),
                     #[cfg(all(feature = "cpu-riscv-lift", feature = "jit"))]
                     jit: None,
                 },
@@ -1958,14 +1928,14 @@ pub static CLASS: DeviceClass = DeviceClass {
 };
 
 /// Register the RISC-V core with a
-/// [`Catalog`](crate::machine::Catalog), under the family key `cpu-riscv`: its
+/// [`Catalog`](rsemu_core::machine::Catalog), under the family key `cpu-riscv`: its
 /// classes, bindings, schemas and snapshot migrations (`docs/split/design.md`
 /// §2.1). A second call is a no-op.
 ///
 /// # Errors
 ///
 /// If another family already claimed one of the classes or migration steps.
-pub fn register(c: &mut crate::machine::Catalog) -> crate::core::Result<()> {
+pub fn register(c: &mut rsemu_core::machine::Catalog) -> rsemu_core::Result<()> {
     c.versioned_family("cpu-riscv", crate::VERSION, |c| {
         #[cfg(all(feature = "cpu-riscv-lift", feature = "jit"))]
         c.add_trace_hook(trace::HOOK);
@@ -2018,7 +1988,7 @@ impl Device for Hart {
         }
     }
 
-    fn exceptions(&self) -> Option<Vec<crate::core::trace::ExceptionCount>> {
+    fn exceptions(&self) -> Option<Vec<rsemu_core::trace::ExceptionCount>> {
         Some(self.lines.trap_report())
     }
 
@@ -2393,8 +2363,8 @@ impl Initiator for Hart {
 
 /// The machine layer's half: a hart needs an address space, and this is where
 /// the machine gives it one.
-impl crate::machine::Instance for Hart {
-    fn bind(&self, ctx: &crate::machine::BindCtx<'_>) -> Result<()> {
+impl rsemu_core::machine::Instance for Hart {
+    fn bind(&self, ctx: &rsemu_core::machine::BindCtx<'_>) -> Result<()> {
         let space = ctx.space().ok_or_else(|| Error::Config {
             at: ctx.path().to_string(),
             message: "a RISC-V hart needs an address space to fetch from (`space = mem`)"
@@ -2422,14 +2392,14 @@ impl crate::machine::Instance for Hart {
 /// # Errors
 ///
 /// If the class name is already bound.
-pub fn bind(bindings: &mut crate::machine::Bindings) -> Result<()> {
+pub fn bind(bindings: &mut rsemu_core::machine::Bindings) -> Result<()> {
     bindings.bind(CLASS.name, |props| Ok(Arc::new(Hart::from_props(props)?)))
 }
 
 /// What the validator should know about `cpu.riscv`.
 #[must_use]
-pub fn schema() -> crate::machine::validate::ClassSchema {
-    use crate::machine::validate::{ClassSchema, PortDir, PropSchema};
+pub fn schema() -> rsemu_core::machine::validate::ClassSchema {
+    use rsemu_core::machine::validate::{ClassSchema, PortDir, PropSchema};
     ClassSchema::new(CLASS.name)
         .prop(PropSchema::new("part", ValueKind::Str).values(PARTS))
         .prop(PropSchema::new("idle-skip", ValueKind::Bool))

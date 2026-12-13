@@ -25,8 +25,8 @@
 //! permission. One shared array would need the permission bits re-checked on
 //! every hit, which is most of the walk's cost back again.
 
-use crate::core::space::{AccessCache, AddressSpace, DirectSpan, MemAttrs, MemResult, ReadCache};
-use crate::core::value::Width;
+use rsemu_core::space::{AccessCache, AddressSpace, DirectSpan, MemAttrs, MemResult, ReadCache};
+use rsemu_core::value::Width;
 
 use super::csr::{Csrs, Priv, status};
 use super::isa::Xlen;
@@ -758,7 +758,7 @@ pub struct Tlb {
     /// The host half of the same answers, for a code generator that inlines a
     /// load. See [`Tlb::attach_shadow`].
     #[cfg(feature = "jit")]
-    shadow: Option<alloc::boxed::Box<crate::jit::Tlb>>,
+    shadow: Option<alloc::boxed::Box<rsemu_jit::Tlb>>,
 }
 
 impl Default for Tlb {
@@ -888,7 +888,7 @@ impl Tlb {
         }
     }
 
-    /// Give this TLB a [`jit::Tlb`](crate::jit::Tlb) shadow over `space`.
+    /// Give this TLB a [`jit::Tlb`](rsemu_jit::Tlb) shadow over `space`.
     ///
     /// # What the shadow is
     ///
@@ -915,8 +915,8 @@ impl Tlb {
     /// must be the same slot in both, or an eviction here would leave a shadow
     /// entry alive that promises a hit this table no longer has.
     #[cfg(feature = "jit")]
-    pub fn attach_shadow(&mut self, space: alloc::sync::Arc<crate::core::space::AddressSpace>) {
-        let shadow = crate::jit::Tlb::with_entries(space, TLB_ENTRIES as u64);
+    pub fn attach_shadow(&mut self, space: alloc::sync::Arc<rsemu_core::space::AddressSpace>) {
+        let shadow = rsemu_jit::Tlb::with_entries(space, TLB_ENTRIES as u64);
         debug_assert_eq!(
             shadow.entries(),
             TLB_ENTRIES as u64,
@@ -928,7 +928,7 @@ impl Tlb {
     /// The shadow, if one was attached.
     #[cfg(feature = "jit")]
     #[inline]
-    pub fn shadow_mut(&mut self) -> Option<&mut crate::jit::Tlb> {
+    pub fn shadow_mut(&mut self) -> Option<&mut rsemu_jit::Tlb> {
         self.shadow.as_deref_mut()
     }
 

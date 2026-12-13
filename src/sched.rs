@@ -64,10 +64,10 @@
 
 use alloc::sync::Arc;
 
-use crate::core::exec::ExitingCore;
-use crate::core::sched::{Peers, TickCursor};
-use crate::core::sync::{self, AtomicBool, LockRank, Ordering};
-use crate::core::wire::{FanIn, Level, Resolve, WireId, WireSink, WireSource};
+use rsemu_core::exec::ExitingCore;
+use rsemu_core::sched::{Peers, TickCursor};
+use rsemu_core::sync::{self, AtomicBool, LockRank, Ordering};
+use rsemu_core::wire::{FanIn, Level, Resolve, WireId, WireSink, WireSource};
 
 use super::csr::{self, Lines, Part, irq, meicontext};
 use super::exec::{Exec, State};
@@ -880,5 +880,5 @@ pub(super) fn irq_line(port: &str, xh3irq: bool) -> Option<u32> {
     if !xh3irq {
         return None;
     }
-    crate::machine::validate::port_index(port, "irq", csr::H3_IRQS)
+    rsemu_core::machine::validate::port_index(port, "irq", csr::H3_IRQS)
 }

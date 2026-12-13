@@ -2,14 +2,14 @@
 //!
 //! `ROADMAP.md` §9's translation pipeline had a frontend
 //! ([`lift`](super::lift)), a runtime ([`jit`]) and a backend
-//! ([`jit::x86`](crate::jit::x86)) — and nothing joining them to a *machine*.
+//! ([`jit::x86`](rsemu_jit::x86)) — and nothing joining them to a *machine*.
 //! Both differential harnesses drove the dispatcher from a synthetic hart, so
 //! the speedup the code generator measures was real and unreachable: every
 //! core's `engine` property accepted only `"interp"`. This module is the join.
 //! `engine = "jit"` on a `cpu.riscv` object reaches [`advance`], and
 //! `machines/riscv-virt.machine` boots on it.
 //!
-//! [`jit`]: crate::jit
+//! [`jit`]: rsemu_jit
 //!
 //! # The claim, and what it costs to keep
 //!
@@ -110,7 +110,7 @@
 //!
 //! **And a guest load stopped costing a call.** The last of `ROADMAP.md` §9's
 //! four mechanisms — the software TLB, *inlined* — is reached from a hart now
-//! that this one publishes a [`MemPlan`](crate::jit::MemPlan); [`FastMem`]
+//! that this one publishes a [`MemPlan`](rsemu_jit::MemPlan); [`FastMem`]
 //! below is what it may cover and why. Over three seconds of this guest's boot
 //! the backend serves **3 250 549 of 3 340 050 compiled loads inline, 97.3%**,
 //! and the host instructions the whole run executes fall from 18.17 billion to
@@ -285,14 +285,14 @@ use alloc::sync::Arc;
 use alloc::vec;
 
 use super::Timing;
-use crate::core::error::{BusError, Result};
-use crate::core::exec::{Exit, ExitMask};
-use crate::core::sched::Stops;
-use crate::core::space::{AddressSpace, MemAttrs, MemResult, MonitorSlot};
-use crate::core::spin::Watch;
-use crate::core::value::Width;
-use crate::ir::{InsnStart, IrHost, MemOp, RegSlot, Stretch, verify};
-use crate::jit::{
+use rsemu_core::error::{BusError, Result};
+use rsemu_core::exec::{Exit, ExitMask};
+use rsemu_core::sched::Stops;
+use rsemu_core::space::{AddressSpace, MemAttrs, MemResult, MonitorSlot};
+use rsemu_core::spin::Watch;
+use rsemu_core::value::Width;
+use rsemu_ir::{InsnStart, IrHost, MemOp, RegSlot, Stretch, verify};
+use rsemu_jit::{
     BlockCache, DirtyPages, Dispatcher, Entry, Epoch, FastMem, Frontend, MemPlan, PAGE_MASK, Stop,
     StoreLog, Translation,
 };
@@ -521,7 +521,7 @@ impl Jit {
             )
         ))]
         let disp = match (engine == super::Engine::JitHost)
-            .then(|| crate::jit::host::Engine::with_capacity(CODE_BUFFER))
+            .then(|| rsemu_jit::host::Engine::with_capacity(CODE_BUFFER))
             .flatten()
         {
             Some(host) => disp.with_backend(host),
@@ -532,7 +532,7 @@ impl Jit {
         // "The five files").
         #[cfg(feature = "jit-wasm")]
         let disp = if engine == super::Engine::JitWasm {
-            disp.with_wasm(crate::jit::wasm::Engine::with_capacity(MODULES))
+            disp.with_wasm(rsemu_jit::wasm::Engine::with_capacity(MODULES))
         } else {
             disp
         };
@@ -578,7 +578,7 @@ impl Jit {
         {
             self.disp
                 .wasm()
-                .map(crate::jit::wasm::Engine::stats)
+                .map(rsemu_jit::wasm::Engine::stats)
                 .map_or((0, 0), |s| (s.instantiated, s.embedded))
         }
         #[cfg(not(feature = "jit-wasm"))]
@@ -598,7 +598,7 @@ impl Jit {
         {
             self.disp
                 .backend()
-                .map(crate::jit::host::Engine::stats)
+                .map(rsemu_jit::host::Engine::stats)
                 .map_or((0, 0), |s| (s.fast_loads, s.fast_stores))
         }
         #[cfg(not(any(
@@ -1414,11 +1414,11 @@ impl<'h, 'e> Frontend<Host<'h, 'e>> for Lifter<'_> {
     /// The second half is the one that is not obvious. [`admit`] has already
     /// run the *MMU* fetch path, so `satp`'s page tables and PMP have had their
     /// say; what it has not consulted is the mapping's
-    /// [`Perms::EXEC`](crate::core::space::Perms::EXEC), because that is
+    /// [`Perms::EXEC`](rsemu_core::space::Perms::EXEC), because that is
     /// enforced against a read carrying `AccessPurpose::FETCH` and the reads
     /// below deliberately carry [`MemAttrs::DEBUG`] instead — a lift must not
     /// put a NOR bank into its command state. So the permission is asked for
-    /// separately, by [`jit::executable_run`](crate::jit::executable_run), and
+    /// separately, by [`jit::executable_run`](rsemu_jit::executable_run), and
     /// the bytes still come out with no side effects.
     ///
     /// Per *halfword* rather than per page, because a flat entry is not a page:
@@ -1454,7 +1454,7 @@ impl<'h, 'e> Frontend<Host<'h, 'e>> for Lifter<'_> {
             let phys = base | (addr & PAGE_MASK);
             let end = phys.wrapping_add(2);
             if phys < run.0 || end > run.1 {
-                match crate::jit::executable_run(space, phys) {
+                match rsemu_jit::executable_run(space, phys) {
                     // The whole halfword has to be inside one permitting run.
                     // One straddling two of them is refused rather than
                     // stitched: the interpreter would ask the bus twice and
@@ -1942,8 +1942,8 @@ impl FastMem for Host<'_, '_> {
 
     /// The slot array, which is all [`IrHost::read_slot`] reads: a pure index
     /// into it, whatever has been charged or announced.
-    fn slot_plan(&mut self) -> Option<crate::jit::SlotPlan> {
-        Some(crate::jit::SlotPlan {
+    fn slot_plan(&mut self) -> Option<rsemu_jit::SlotPlan> {
+        Some(rsemu_jit::SlotPlan {
             base: self.slots.as_ptr(),
         })
     }
@@ -1956,10 +1956,10 @@ impl FastMem for Host<'_, '_> {
     ///
     /// The promise is about that method's body, and it is three lines above:
     /// a host that ever makes a slot write do more has to withdraw this or
-    /// stop [`SlotStorePlan::len`](crate::jit::SlotStorePlan::len) short of
+    /// stop [`SlotStorePlan::len`](rsemu_jit::SlotStorePlan::len) short of
     /// the slot.
-    fn slot_store_plan(&mut self) -> Option<crate::jit::SlotStorePlan> {
-        Some(crate::jit::SlotStorePlan {
+    fn slot_store_plan(&mut self) -> Option<rsemu_jit::SlotStorePlan> {
+        Some(rsemu_jit::SlotStorePlan {
             base: self.slots.as_mut_ptr(),
             len: self.slots.len(),
         })

@@ -69,8 +69,8 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use crate::core::sched::TickCursor;
-use crate::core::sync::{self, AtomicBool, AtomicU64, LockRank, Ordering};
+use rsemu_core::sched::TickCursor;
+use rsemu_core::sync::{self, AtomicBool, AtomicU64, LockRank, Ordering};
 
 use super::isa::Xlen;
 
@@ -621,7 +621,7 @@ pub struct Lines {
     /// threaded through any of them. Not guest state, like the rest of this
     /// struct's neighbours in `Hart`: it survives a reset and is in no
     /// snapshot.
-    exceptions: crate::core::trace::Exceptions,
+    exceptions: rsemu_core::trace::Exceptions,
 }
 
 impl Default for Lines {
@@ -638,7 +638,7 @@ impl Default for Lines {
             wake_irq: AtomicU64::new(0),
             wake_unblock: AtomicBool::new(false),
             hold: AtomicBool::new(false),
-            exceptions: crate::core::trace::Exceptions::new(Lines::TRAP_CODES),
+            exceptions: rsemu_core::trace::Exceptions::new(Lines::TRAP_CODES),
         }
     }
 }
@@ -663,7 +663,7 @@ impl Lines {
 
     /// Every trap taken so far, named the way the privileged spec's `mcause`
     /// table names it.
-    pub(super) fn trap_report(&self) -> Vec<crate::core::trace::ExceptionCount> {
+    pub(super) fn trap_report(&self) -> Vec<rsemu_core::trace::ExceptionCount> {
         self.exceptions.report(|code| {
             let interrupt = code >= 64;
             let cause = u64::from(code & 63);

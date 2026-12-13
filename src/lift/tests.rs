@@ -1,10 +1,10 @@
 use super::*;
-use crate::core::space::{AddressSpace, RamStore, Region};
-use crate::cpu::riscv::Hart;
-use crate::cpu::riscv::csr::Extensions;
-use crate::ir::verify;
+use crate::Hart;
+use crate::csr::Extensions;
 use alloc::sync::Arc;
 use alloc::vec;
+use rsemu_core::space::{AddressSpace, RamStore, Region};
+use rsemu_ir::verify;
 
 // -- assembly ---------------------------------------------------------
 //
@@ -190,26 +190,26 @@ struct Slots {
     boundaries: Vec<u64>,
 }
 
-impl crate::ir::IrHost for Slots {
-    fn read_slot(&mut self, slot: crate::ir::RegSlot) -> u128 {
+impl rsemu_ir::IrHost for Slots {
+    fn read_slot(&mut self, slot: rsemu_ir::RegSlot) -> u128 {
         self.state.get(&slot.0).copied().unwrap_or(0)
     }
 
-    fn write_slot(&mut self, slot: crate::ir::RegSlot, value: u128) {
+    fn write_slot(&mut self, slot: rsemu_ir::RegSlot, value: u128) {
         self.state.insert(slot.0, value);
     }
 
-    fn load(&mut self, _mem: &crate::ir::MemOp, _addr: u64) -> crate::core::space::MemResult<u64> {
-        Err(crate::core::error::BusError::Unassigned)
+    fn load(&mut self, _mem: &rsemu_ir::MemOp, _addr: u64) -> rsemu_core::space::MemResult<u64> {
+        Err(rsemu_core::error::BusError::Unassigned)
     }
 
     fn store(
         &mut self,
-        _mem: &crate::ir::MemOp,
+        _mem: &rsemu_ir::MemOp,
         _addr: u64,
         _value: u64,
-    ) -> crate::core::space::MemResult {
-        Err(crate::core::error::BusError::Unassigned)
+    ) -> rsemu_core::space::MemResult {
+        Err(rsemu_core::error::BusError::Unassigned)
     }
 
     fn charge(&mut self, ticks: u64) {
@@ -231,10 +231,10 @@ fn a_lifted_block_verifies_and_then_runs_on_the_portable_backend() {
     verify(&l.block).expect("a lifted block must verify");
 
     let mut host = Slots::default();
-    let outcome = crate::ir::Interp::new()
+    let outcome = rsemu_ir::Interp::new()
         .run(&l.block, &mut host)
         .expect("the block executes");
-    assert_eq!(outcome, crate::ir::Outcome::Exit);
+    assert_eq!(outcome, rsemu_ir::Outcome::Exit);
 
     // x5 = 0 + 7, x6 = x5 + 3. Published at the exit boundary, which is
     // what makes a write a rebinding rather than a store.
@@ -256,13 +256,13 @@ fn dead_code_elimination_preserves_a_lifted_block() {
     // named live at a boundary must survive DCE, or the block stops being
     // able to reconstruct architectural state at a fault.
     let l = rv64i(&[addi(5, 0, 7), addi(6, 5, 3), ECALL]);
-    let lean = crate::ir::eliminate_dead_code(&l.block);
+    let lean = rsemu_ir::eliminate_dead_code(&l.block);
     verify(&lean).expect("an optimised block must still verify");
 
     let mut before = Slots::default();
     let mut after = Slots::default();
-    let out_before = crate::ir::Interp::new().run(&l.block, &mut before).unwrap();
-    let out_after = crate::ir::Interp::new().run(&lean, &mut after).unwrap();
+    let out_before = rsemu_ir::Interp::new().run(&l.block, &mut before).unwrap();
+    let out_after = rsemu_ir::Interp::new().run(&lean, &mut after).unwrap();
 
     assert_eq!(out_before, out_after);
     assert_eq!(before.state, after.state);
@@ -1087,8 +1087,8 @@ fn the_block_bound_is_the_mmus_smallest_page() {
     // `a_block_never_leaves_the_page_it_started_on` is only sound because
     // this holds: a block confined to one 4 KiB page is confined to one
     // PTE's permissions under Sv32 and Sv39 alike, superpages included.
-    assert_eq!(PAGE_MASK + 1, crate::cpu::riscv::mmu::PAGE_SIZE);
-    assert_eq!(crate::cpu::riscv::mmu::PAGE_BITS, 12);
+    assert_eq!(PAGE_MASK + 1, crate::mmu::PAGE_SIZE);
+    assert_eq!(crate::mmu::PAGE_BITS, 12);
 }
 
 #[test]

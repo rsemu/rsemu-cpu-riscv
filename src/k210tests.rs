@@ -10,11 +10,11 @@ use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 
-use crate::core::device::{Device, ResetKind};
-use crate::core::error::Result;
-use crate::core::props::{Props, Value};
-use crate::core::space::{AddressSpace, RamStore, Region};
-use crate::core::state::{MachineShape, Migrations, StateReader, StateWriter};
+use rsemu_core::device::{Device, ResetKind};
+use rsemu_core::error::Result;
+use rsemu_core::props::{Props, Value};
+use rsemu_core::space::{AddressSpace, RamStore, Region};
+use rsemu_core::state::{MachineShape, Migrations, StateReader, StateWriter};
 
 use super::csr::{Csrs, Extensions, Part, Priv, cause, num, status};
 use super::isa::Xlen;

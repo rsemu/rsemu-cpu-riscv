@@ -15,13 +15,13 @@ use alloc::sync::Arc;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use crate::core::device::{Device, ResetKind};
-use crate::core::error::Result;
-use crate::core::props::Props;
-use crate::core::sched::TickCursor;
-use crate::core::space::{AddressSpace, MemAttrs, MemOps, MemResult, RamStore, Region};
-use crate::core::state::{MachineShape, Migrations, StateReader, StateWriter};
-use crate::core::sync::{self, AtomicU64, Ordering};
+use rsemu_core::device::{Device, ResetKind};
+use rsemu_core::error::Result;
+use rsemu_core::props::Props;
+use rsemu_core::sched::TickCursor;
+use rsemu_core::space::{AddressSpace, MemAttrs, MemOps, MemResult, RamStore, Region};
+use rsemu_core::state::{MachineShape, Migrations, StateReader, StateWriter};
+use rsemu_core::sync::{self, AtomicU64, Ordering};
 
 use super::csr::{Extensions, Priv, cause, irq, num, status};
 use super::isa::Xlen;
@@ -937,9 +937,9 @@ fn a_sibling_store_to_the_next_word_leaves_the_reservation_alone() {
     space
         .write(
             BASE + 0x408,
-            crate::core::value::Width::U64,
+            rsemu_core::value::Width::U64,
             0x1234,
-            crate::core::space::MemAttrs::DEFAULT,
+            rsemu_core::space::MemAttrs::DEFAULT,
         )
         .expect("the write lands");
     h.steps(2);
@@ -1027,9 +1027,9 @@ fn the_reservation_is_watched_by_physical_address() {
     space
         .write(
             BASE + 0x4000,
-            crate::core::value::Width::U64,
+            rsemu_core::value::Width::U64,
             7,
-            crate::core::space::MemAttrs::DEFAULT,
+            rsemu_core::space::MemAttrs::DEFAULT,
         )
         .expect("the write lands");
     h.steps(1);
@@ -1399,8 +1399,8 @@ fn an_enabled_machine_interrupt_is_taken_between_instructions() {
 /// privileged spec's name, and files an interrupt apart from an exception.
 #[test]
 fn every_trap_taken_is_counted_once_for_the_exc_channel() {
-    use crate::core::device::Device;
-    let _exc = crate::core::trace::counting_exceptions();
+    use rsemu_core::device::Device;
+    let _exc = rsemu_core::trace::counting_exceptions();
     let h = Harness::rv64i(&[
         addi(10, 0, (irq::MTI) as i32),
         csrrs(0, num::MIE, 10),
@@ -1789,12 +1789,12 @@ fn arithmetic_accumulates_the_sticky_flags() {
     assert_eq!(h.hart.f(10), (1.0f64 / 3.0).to_bits());
     assert_eq!(
         h.hart.csrs().fcsr & 0x1f,
-        u64::from(crate::float::Flags::INEXACT.to_fcsr())
+        u64::from(rsemu_float::Flags::INEXACT.to_fcsr())
     );
     assert_eq!(h.hart.f(13), 4.0f64.to_bits());
     assert_eq!(
         h.hart.csrs().fcsr & 0x1f,
-        u64::from(crate::float::Flags::INEXACT.to_fcsr()),
+        u64::from(rsemu_float::Flags::INEXACT.to_fcsr()),
         "an exact operation does not clear the sticky flag"
     );
 }
@@ -2100,7 +2100,7 @@ fn set_time_still_works_without_a_clint() {
 fn an_unmasked_hart_vectors_its_traps_exactly_as_before() {
     // The seam is opt-in and the default is the behaviour every machine in
     // `machines/` depends on. This is the regression that says so.
-    use crate::core::exec::{ExitMask, ExitingCore};
+    use rsemu_core::exec::{ExitMask, ExitingCore};
 
     let h = Harness::rv64i(&[ECALL]);
     assert_eq!(h.hart.exit_mask(), ExitMask::NONE);
@@ -2114,7 +2114,7 @@ fn an_unmasked_hart_vectors_its_traps_exactly_as_before() {
 
 #[test]
 fn a_masked_ecall_leaves_the_hart_instead_of_vectoring() {
-    use crate::core::exec::{Access, ExitMask, ExitReason, ExitingCore};
+    use rsemu_core::exec::{Access, ExitMask, ExitReason, ExitingCore};
 
     let h = Harness::rv64i(&[addi(10, 0, 7), ECALL, addi(10, 0, 9)]);
     h.hart.set_exit_mask(ExitMask::USER);
@@ -2145,7 +2145,7 @@ fn a_masked_ecall_leaves_the_hart_instead_of_vectoring() {
 
 #[test]
 fn a_masked_fault_reports_its_address_and_its_direction() {
-    use crate::core::exec::{Access, ExitMask, ExitReason, ExitingCore};
+    use rsemu_core::exec::{Access, ExitMask, ExitReason, ExitingCore};
 
     // `sd x0, 0(x0)` — a store to an address this harness has no RAM at.
     let sd = s(0x23, 3, 0, 0, 0);
@@ -2170,7 +2170,7 @@ fn a_masked_fault_reports_its_address_and_its_direction() {
 
 #[test]
 fn a_masked_ebreak_stops_on_the_breakpoint() {
-    use crate::core::exec::{ExitMask, ExitReason, ExitingCore};
+    use rsemu_core::exec::{ExitMask, ExitReason, ExitingCore};
 
     let h = Harness::rv64i(&[EBREAK]);
     h.hart
@@ -2183,7 +2183,7 @@ fn a_masked_ebreak_stops_on_the_breakpoint() {
 
 #[test]
 fn the_exit_mask_survives_a_reset_because_it_is_not_guest_state() {
-    use crate::core::exec::{ExitMask, ExitingCore};
+    use rsemu_core::exec::{ExitMask, ExitingCore};
 
     let h = Harness::rv64i(&[ECALL]);
     h.hart.set_exit_mask(ExitMask::USER);
@@ -2197,7 +2197,7 @@ fn the_exit_mask_survives_a_reset_because_it_is_not_guest_state() {
 
 #[test]
 fn the_stack_pointer_is_on_the_seam_because_starting_a_thread_needs_it() {
-    use crate::core::exec::ExitingCore;
+    use rsemu_core::exec::ExitingCore;
 
     let h = Harness::rv64i(&[]);
     ExitingCore::set_sp(&h.hart, 0x1234);
@@ -2309,8 +2309,8 @@ const fn beq(rs1: u32, rs2: u32, imm: i32) -> u32 {
 
 /// Arm a detector on `h`'s hart the way a machine would, through the device
 /// surface rather than through a back door.
-fn watch(h: &Harness, threshold: u64) -> Arc<crate::core::spin::Detector> {
-    let detector = crate::core::spin::Detector::new(threshold);
+fn watch(h: &Harness, threshold: u64) -> Arc<rsemu_core::spin::Detector> {
+    let detector = rsemu_core::spin::Detector::new(threshold);
     assert!(
         h.hart.set_spin_detector(0, Some(Arc::clone(&detector))),
         "a hart must take a detector, or a machine cannot number it"
@@ -2399,7 +2399,7 @@ fn cached_and_uncached(program: &[u32], data: &[(u64, u32)]) -> (Hart, Hart) {
             put(*at, *word);
         }
         let space = AddressSpace::new("mem", 64);
-        let region: crate::core::space::RegionRef = Region::ram("ram", ram).into();
+        let region: rsemu_core::space::RegionRef = Region::ram("ram", ram).into();
         if direct {
             space.topology().map(region, BASE).unwrap();
         } else {

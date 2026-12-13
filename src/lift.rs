@@ -1,4 +1,4 @@
-//! The RISC-V frontend: guest instructions lifted into [`ir::Block`](crate::ir::Block)s.
+//! The RISC-V frontend: guest instructions lifted into [`ir::Block`](rsemu_ir::Block)s.
 //!
 //! `ROADMAP.md` §9's translation pipeline has two halves that never meet — a
 //! frontend that turns guest bytes into IR, and a backend that turns IR into
@@ -7,7 +7,7 @@
 //! 181/181, riscv-tests 409/409) and because the ISA has **no condition
 //! flags**, so this exercises the IR's structure — boundaries, ticks, the
 //! register mapping — without simultaneously exercising the flags design that
-//! [`ir`](crate::ir)'s decision 1 is about.
+//! [`ir`](rsemu_ir)'s decision 1 is about.
 //!
 //! # The subset, exactly
 //!
@@ -35,7 +35,7 @@
 //!
 //! # Ticks, and where the block has to end
 //!
-//! [`ir`](crate::ir)'s decision 2: a tick count is a hashed *output*, so a
+//! [`ir`](rsemu_ir)'s decision 2: a tick count is a hashed *output*, so a
 //! block that charges 7 where the interpreter charged 8 fails the phase-5
 //! state-hash gate. The interpreter charges one tick per **bus access**
 //! (`cpu::riscv::exec`), at exactly three kinds of site:
@@ -74,7 +74,7 @@
 //! The reason is dealt with rather than removed. [`InsnStart::ticks`] is now
 //! **defined** as the static column — the [`Opcode::CHARGE`] immediates ahead
 //! of the boundary, and nothing else — and the exact retired count at a fault
-//! is measured by [`Interp`](crate::ir::Interp) from the ticks actually
+//! is measured by [`Interp`](rsemu_ir::Interp) from the ticks actually
 //! charged. The static column stays exactly as truthful as before, monotonic
 //! and reconstructible, and no longer has to be the *whole* count. So an
 //! access charges for itself, through the host, wherever it sits in the block,
@@ -256,7 +256,7 @@
 //!
 //! # Guest state: the slot numbering
 //!
-//! [`RegSlot`] is numbered by the frontend, and [`ir`](crate::ir)'s decision 3
+//! [`RegSlot`] is numbered by the frontend, and [`ir`](rsemu_ir)'s decision 3
 //! requires it to cover the guest-visible state a fault needs — which on this
 //! core is larger than `x[0..32]`:
 //!
@@ -312,7 +312,7 @@
 //!
 //! Because every exit is preceded by exactly one boundary that begins no
 //! guest instruction, the number of guest instructions a run *retired* is
-//! [`Interp::boundaries`](crate::ir::Interp::boundaries) minus one — which is
+//! [`Interp::boundaries`](rsemu_ir::Interp::boundaries) minus one — which is
 //! what a caller must count, not [`Lifted::insns`], the moment a block has
 //! more than one exit.
 //!
@@ -338,9 +338,9 @@
 
 use alloc::vec::Vec;
 
-use crate::core::error::{Error, Result};
-use crate::core::value::Width;
-use crate::ir::{
+use rsemu_core::error::{Error, Result};
+use rsemu_core::value::Width;
+use rsemu_ir::{
     AccessKind, Align, Block, BlockBuilder, Cond, Const, Endian, InsnStart, MemOp, MemSpace,
     Opcode, RegSlot, Sign, Temp, Type,
 };
@@ -591,7 +591,7 @@ pub enum Smc {
     ///
     /// **A store into the running block's own physical page must leave the
     /// block at the next guest instruction boundary.** A backend reaches that
-    /// boundary through [`IrHost::spent`](crate::ir::IrHost::spent); the
+    /// boundary through [`IrHost::spent`](rsemu_ir::IrHost::spent); the
     /// engine answers it by retiring the run's allowance. A caller that lifts
     /// under this policy and does not implement that check gets a block that
     /// executes bytes the guest has already overwritten, which the
@@ -624,7 +624,7 @@ impl Smc {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Lifted {
     /// The block. Always ends in a terminator and always passes
-    /// [`verify`](crate::ir::verify).
+    /// [`verify`](rsemu_ir::verify).
     pub block: Block,
     /// Why lifting stopped.
     pub stop: Stop,
@@ -635,7 +635,7 @@ pub struct Lifted {
     /// run through it retires: a trace inlines one side of every branch it
     /// merges, and leaving through a side exit retires only the instructions
     /// on the path taken. Anything that has to know what retired counts
-    /// boundaries instead — [`Interp::boundaries`](crate::ir::Interp::boundaries).
+    /// boundaries instead — [`Interp::boundaries`](rsemu_ir::Interp::boundaries).
     pub insns: usize,
     /// The world this block was lifted in, as the caller declared it.
     pub origin: Origin,
@@ -761,7 +761,7 @@ pub fn lift<S: InsnSource>(
         // has to replay them before each one. `hoist_slot_reads` moves them to
         // the top of their region; it is frontend agnostic and states its own
         // five rules.
-        block: crate::ir::hoist_slot_reads(&lf.finish(pc)),
+        block: rsemu_ir::hoist_slot_reads(&lf.finish(pc)),
         stop,
         insns,
         origin,

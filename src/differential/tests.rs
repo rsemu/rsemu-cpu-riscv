@@ -1,5 +1,5 @@
 use super::*;
-use crate::cpu::riscv::csr::Extensions;
+use crate::csr::Extensions;
 use alloc::vec;
 
 const fn addi(rd: u32, rs1: u32, imm: i32) -> u32 {
@@ -220,7 +220,7 @@ fn a_compressed_core_agrees_too() {
 #[cfg(feature = "jit")]
 mod cached {
     use super::*;
-    use crate::jit::{BlockCache, Epoch};
+    use rsemu_jit::{BlockCache, Epoch};
 
     fn agreed(case: &Case, blocks: usize) -> CachedRun {
         match measure_cached(case, blocks) {

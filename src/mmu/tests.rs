@@ -479,8 +479,8 @@ fn the_shadow_indexes_exactly_as_this_table_does() {
     // The lockstep the compiled fast path's single tick rests on: a page
     // must land in the same slot in both, or an eviction here leaves a
     // shadow entry alive that promises a hit this table no longer has.
-    use crate::core::space::AddressSpace;
     use alloc::sync::Arc;
+    use rsemu_core::space::AddressSpace;
     let space = Arc::new(AddressSpace::new("mem", 64));
     let mut tlb = Tlb::new();
     assert!(!tlb.has_shadow());
@@ -488,7 +488,7 @@ fn the_shadow_indexes_exactly_as_this_table_does() {
     let shadow = tlb.shadow_mut().expect("just attached");
     assert_eq!(shadow.entries(), TLB_ENTRIES as u64);
     // And the index is the same function of the page in both.
-    assert_eq!(crate::jit::PAGE_SIZE, PAGE_SIZE);
+    assert_eq!(rsemu_jit::PAGE_SIZE, PAGE_SIZE);
 }
 
 #[cfg(feature = "jit")]
@@ -501,9 +501,9 @@ fn a_flush_of_this_table_empties_the_shadow_with_it() {
     // compiled load charging one tick where the interpreter walks, and, if
     // the restored `satp` maps the page somewhere else, reading the wrong
     // physical page outright.
-    use crate::core::space::{AddressSpace, RamStore, Region};
-    use crate::ir::AccessKind;
     use alloc::sync::Arc;
+    use rsemu_core::space::{AddressSpace, RamStore, Region};
+    use rsemu_ir::AccessKind;
     let ram = Arc::new(RamStore::new(0x4000));
     let space = AddressSpace::new("mem", 64);
     space
@@ -512,7 +512,7 @@ fn a_flush_of_this_table_empties_the_shadow_with_it() {
         .expect("nothing else is mapped");
     let mut tlb = Tlb::new();
     tlb.attach_shadow(Arc::new(space));
-    let ctx = crate::jit::Context {
+    let ctx = rsemu_jit::Context {
         level: Priv::Supervisor.bits() as u8,
         translating: true,
     };

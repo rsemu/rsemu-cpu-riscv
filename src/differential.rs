@@ -3,7 +3,7 @@
 //!
 //! CLAUDE.md, "CPU cores": *the IR frontend comes later and is differentially
 //! tested against the interpreter forever. **The interpreter is the oracle.***
-//! [`ir::interp`](crate::ir) repeatedly names "the differential harness" in
+//! [`ir::interp`](rsemu_ir) repeatedly names "the differential harness" in
 //! its own documentation. This module is it.
 //!
 //! # The comparison
@@ -20,13 +20,13 @@
 //! | faults | whether a trap was taken, where, and in what state | whether the block faulted, where, and in what state |
 //!
 //! `insns` is what the block **retired**, which is
-//! [`Interp::boundaries`](crate::ir::Interp::boundaries) minus one rather than
+//! [`Interp::boundaries`](rsemu_ir::Interp::boundaries) minus one rather than
 //! [`Lifted::insns`](super::lift::Lifted::insns): a superblock covers every
 //! instruction on the path it inlined and retires only the ones it reached, so
 //! the static count would stop the oracle in the wrong place. Every column is
 //! compared, because each catches a different class of frontend bug and only
 //! the first is obvious: a miscounted
-//! [`Opcode::CHARGE`](crate::ir::Opcode::CHARGE) is invisible in the registers
+//! [`Opcode::CHARGE`](rsemu_ir::Opcode::CHARGE) is invisible in the registers
 //! and fails the phase-5 state-hash gate a million cycles later
 //! (`src/ir/mod.rs`, decision 2), a store lifted with the wrong width writes
 //! the right register and the wrong memory, and a load whose address is
@@ -107,18 +107,18 @@ use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 
-use crate::core::error::BusError;
-use crate::core::space::{AddressSpace, MemAttrs, MemResult, RamStore, Region, UnassignedPolicy};
-use crate::core::value::Width;
-use crate::ir::{Align, Fault, InsnStart, Interp, IrHost, MemOp, Outcome, RegSlot, verify};
+use rsemu_core::error::BusError;
+use rsemu_core::space::{AddressSpace, MemAttrs, MemResult, RamStore, Region, UnassignedPolicy};
+use rsemu_core::value::Width;
+use rsemu_ir::{Align, Fault, InsnStart, Interp, IrHost, MemOp, Outcome, RegSlot, verify};
 
 use super::lift::{self, Origin, PC, Shape, Smc, x_slot};
 use super::{Config, Hart};
 
 #[cfg(feature = "jit")]
-use crate::ir::AccessKind;
+use rsemu_ir::AccessKind;
 #[cfg(feature = "jit")]
-use crate::jit::{
+use rsemu_jit::{
     BlockCache, Context as TlbContext, DirtyPages, Dispatcher, Epoch, FastMem, Frontend, MemPlan,
     Stop, StoreLog, Tlb, Translation,
 };
@@ -158,7 +158,7 @@ pub struct Case {
     ///
     /// Every shape is a separate frontend to test, not a setting: they emit
     /// different IR from the same bytes — a [`Shape::Trace`] branch is a
-    /// [`Opcode::BRCOND`](crate::ir::Opcode::BRCOND) and a side exit where a
+    /// [`Opcode::BRCOND`](rsemu_ir::Opcode::BRCOND) and a side exit where a
     /// [`Shape::BasicBlock`] one is a `setcond`/`movcond` pair — and all of
     /// them must agree with the one interpreter.
     pub shape: Shape,
@@ -781,7 +781,7 @@ struct Host {
     space: Arc<AddressSpace>,
     attrs: MemAttrs,
     misaligned: bool,
-    /// Ticks charged, by [`Opcode::CHARGE`](crate::ir::Opcode::CHARGE) and by
+    /// Ticks charged, by [`Opcode::CHARGE`](rsemu_ir::Opcode::CHARGE) and by
     /// the accesses this host performed.
     ticks: u64,
     /// Of those, the ones the accesses spent — the data-dependent half, which
@@ -1033,7 +1033,7 @@ fn dispatcher(compiled: bool) -> Dispatcher {
     ))]
     if compiled {
         return disp.with_backend(
-            crate::jit::host::Engine::new().expect("the kernel gave a W^X code buffer"),
+            rsemu_jit::host::Engine::new().expect("the kernel gave a W^X code buffer"),
         );
     }
     let _ = compiled;
@@ -1368,7 +1368,7 @@ impl<H: ?Sized> Frontend<H> for Lifter {
         PC
     }
 
-    fn translate(&mut self, pc: u64) -> crate::core::error::Result<Translation> {
+    fn translate(&mut self, pc: u64) -> rsemu_core::error::Result<Translation> {
         // Out of guest RAM, not out of the case's `Vec<u32>`: a store that
         // rewrote an instruction has to be visible here, or the whole
         // self-modifying-code mechanism is untested. In bare mode with plain
@@ -1395,7 +1395,7 @@ impl<H: ?Sized> Frontend<H> for Lifter {
             ));
         }
         Ok(Translation {
-            page: pc & !crate::jit::PAGE_MASK,
+            page: pc & !rsemu_jit::PAGE_MASK,
             insns: lifted.insns,
             block: lifted.block,
         })

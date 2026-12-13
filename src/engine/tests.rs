@@ -1,7 +1,7 @@
 use super::*;
-use crate::core::space::{Mapping, MonitorSlot, Perms, RamStore, Region};
-use crate::cpu::riscv::{Engine, Hart};
+use crate::{Engine, Hart};
 use alloc::format;
+use rsemu_core::space::{Mapping, MonitorSlot, Perms, RamStore, Region};
 
 /// How much RAM a test hart gets, at address zero.
 const RAM: u64 = 0x1_0000;
@@ -10,17 +10,17 @@ const RAM: u64 = 0x1_0000;
 /// it is read, and does nothing else.
 #[derive(Debug)]
 struct RaiseOnRead {
-    hart: crate::core::sync::Mutex<alloc::sync::Weak<Hart>>,
+    hart: rsemu_core::sync::Mutex<alloc::sync::Weak<Hart>>,
 }
 
-impl crate::core::space::MemOps for RaiseOnRead {
+impl rsemu_core::space::MemOps for RaiseOnRead {
     fn read(&self, _offset: u64, dst: &mut [u8], attrs: MemAttrs) -> MemResult {
         dst.fill(0);
         if attrs.debug {
             return Ok(());
         }
         if let Some(hart) = self.hart.lock().upgrade() {
-            hart.set_interrupt(crate::cpu::riscv::irq::MTI, true);
+            hart.set_interrupt(crate::irq::MTI, true);
         }
         Ok(())
     }
@@ -35,8 +35,8 @@ fn raising_hart(engine: Engine) -> Arc<Hart> {
     let ram = Arc::new(RamStore::new(RAM));
     write_words(&ram, 0, &RAISER);
     let dev = Arc::new(RaiseOnRead {
-        hart: crate::core::sync::Mutex::with_rank(
-            crate::core::sync::LockRank::LEAF,
+        hart: rsemu_core::sync::Mutex::with_rank(
+            rsemu_core::sync::LockRank::LEAF,
             alloc::sync::Weak::new(),
         ),
     });
@@ -49,7 +49,7 @@ fn raising_hart(engine: Engine) -> Arc<Hart> {
             Region::io(
                 "raiser",
                 0x1000,
-                Arc::clone(&dev) as Arc<dyn crate::core::space::MemOps>,
+                Arc::clone(&dev) as Arc<dyn rsemu_core::space::MemOps>,
             ),
             RAM,
         )
@@ -113,10 +113,10 @@ fn a_load_that_raises_an_interrupt_is_taken_where_the_interpreter_takes_it() {
 /// round that is already running is crossed there and then.
 #[derive(Debug)]
 struct RaiseOnWrite {
-    hart: crate::core::sync::Mutex<alloc::sync::Weak<Hart>>,
+    hart: rsemu_core::sync::Mutex<alloc::sync::Weak<Hart>>,
 }
 
-impl crate::core::space::MemOps for RaiseOnWrite {
+impl rsemu_core::space::MemOps for RaiseOnWrite {
     fn read(&self, _offset: u64, dst: &mut [u8], _attrs: MemAttrs) -> MemResult {
         dst.fill(0);
         Ok(())
@@ -127,7 +127,7 @@ impl crate::core::space::MemOps for RaiseOnWrite {
             return Ok(());
         }
         if let Some(hart) = self.hart.lock().upgrade() {
-            hart.set_interrupt(crate::cpu::riscv::irq::MTI, true);
+            hart.set_interrupt(crate::irq::MTI, true);
         }
         Ok(())
     }
@@ -138,8 +138,8 @@ fn store_raising_hart(engine: Engine) -> Arc<Hart> {
     let ram = Arc::new(RamStore::new(RAM));
     write_words(&ram, 0, &STORE_RAISER);
     let dev = Arc::new(RaiseOnWrite {
-        hart: crate::core::sync::Mutex::with_rank(
-            crate::core::sync::LockRank::LEAF,
+        hart: rsemu_core::sync::Mutex::with_rank(
+            rsemu_core::sync::LockRank::LEAF,
             alloc::sync::Weak::new(),
         ),
     });
@@ -152,7 +152,7 @@ fn store_raising_hart(engine: Engine) -> Arc<Hart> {
             Region::io(
                 "raiser",
                 0x1000,
-                Arc::clone(&dev) as Arc<dyn crate::core::space::MemOps>,
+                Arc::clone(&dev) as Arc<dyn rsemu_core::space::MemOps>,
             ),
             RAM,
         )
@@ -217,10 +217,10 @@ fn a_store_that_raises_an_interrupt_is_taken_where_the_interpreter_takes_it() {
 /// on the shipped board (`wire test.reset -> cpu0.reset`).
 #[derive(Debug)]
 struct ResetOnWrite {
-    hart: crate::core::sync::Mutex<alloc::sync::Weak<Hart>>,
+    hart: rsemu_core::sync::Mutex<alloc::sync::Weak<Hart>>,
 }
 
-impl crate::core::space::MemOps for ResetOnWrite {
+impl rsemu_core::space::MemOps for ResetOnWrite {
     fn read(&self, _offset: u64, dst: &mut [u8], _attrs: MemAttrs) -> MemResult {
         dst.fill(0);
         Ok(())
@@ -258,8 +258,8 @@ fn resetting_hart(engine: Engine) -> (Arc<Hart>, Arc<RamStore>) {
     let ram = Arc::new(RamStore::new(RAM));
     write_words(&ram, 0, &RESETTER);
     let dev = Arc::new(ResetOnWrite {
-        hart: crate::core::sync::Mutex::with_rank(
-            crate::core::sync::LockRank::LEAF,
+        hart: rsemu_core::sync::Mutex::with_rank(
+            rsemu_core::sync::LockRank::LEAF,
             alloc::sync::Weak::new(),
         ),
     });
@@ -272,7 +272,7 @@ fn resetting_hart(engine: Engine) -> (Arc<Hart>, Arc<RamStore>) {
             Region::io(
                 "resetter",
                 0x1000,
-                Arc::clone(&dev) as Arc<dyn crate::core::space::MemOps>,
+                Arc::clone(&dev) as Arc<dyn rsemu_core::space::MemOps>,
             ),
             RAM,
         )
@@ -334,9 +334,9 @@ fn a_store_that_resets_the_hart_is_taken_where_the_interpreter_takes_it() {
 /// this device, with the incidental parts removed.
 #[derive(Debug)]
 struct TableThatRaises {
-    hart: crate::core::sync::Mutex<alloc::sync::Weak<Hart>>,
+    hart: rsemu_core::sync::Mutex<alloc::sync::Weak<Hart>>,
     /// How many walks have read it, and which one raises.
-    seen: crate::core::sync::AtomicU64,
+    seen: rsemu_core::sync::AtomicU64,
     at: u64,
 }
 
@@ -350,7 +350,7 @@ struct TableThatRaises {
 /// one.
 const GIGAPAGE: u64 = 0xcf;
 
-impl crate::core::space::MemOps for TableThatRaises {
+impl rsemu_core::space::MemOps for TableThatRaises {
     fn read(&self, offset: u64, dst: &mut [u8], attrs: MemAttrs) -> MemResult {
         // Only index 0 is ever asked for: every virtual address this
         // fixture uses is below 1 GiB, so `VPN[2]` is zero.
@@ -361,10 +361,10 @@ impl crate::core::space::MemOps for TableThatRaises {
         if attrs.debug {
             return Ok(());
         }
-        if self.seen.fetch_add(1, crate::core::sync::Ordering::Relaxed) == self.at
+        if self.seen.fetch_add(1, rsemu_core::sync::Ordering::Relaxed) == self.at
             && let Some(hart) = self.hart.lock().upgrade()
         {
-            hart.set_interrupt(crate::cpu::riscv::irq::MTI, true);
+            hart.set_interrupt(crate::irq::MTI, true);
         }
         Ok(())
     }
@@ -390,11 +390,11 @@ fn walking_hart(engine: Engine, at: u64) -> Arc<Hart> {
     write_words(&ram, 0, &SFENCE_LOOP);
     write_words(&ram, 0x1000, &SFENCE_LOOP_TAIL);
     let table = Arc::new(TableThatRaises {
-        hart: crate::core::sync::Mutex::with_rank(
-            crate::core::sync::LockRank::LEAF,
+        hart: rsemu_core::sync::Mutex::with_rank(
+            rsemu_core::sync::LockRank::LEAF,
             alloc::sync::Weak::new(),
         ),
-        seen: crate::core::sync::AtomicU64::new(0),
+        seen: rsemu_core::sync::AtomicU64::new(0),
         at,
     });
     let space = AddressSpace::new("mem", 64);
@@ -406,7 +406,7 @@ fn walking_hart(engine: Engine, at: u64) -> Arc<Hart> {
             Region::io(
                 "table",
                 0x1000,
-                Arc::clone(&table) as Arc<dyn crate::core::space::MemOps>,
+                Arc::clone(&table) as Arc<dyn rsemu_core::space::MemOps>,
             ),
             TABLE,
         )
@@ -420,13 +420,13 @@ fn walking_hart(engine: Engine, at: u64) -> Arc<Hart> {
     let hart = Arc::new(Hart::new(cfg).with_engine(engine));
     hart.attach_space(Arc::new(space));
     let mut csrs = hart.csrs();
-    csrs.priv_mode = crate::cpu::riscv::Priv::Supervisor;
+    csrs.priv_mode = crate::Priv::Supervisor;
     // Sv39, rooted at the device.
     csrs.satp = (8 << 60) | (TABLE >> 12);
     // A machine timer interrupt taken from supervisor mode needs no
     // `mstatus` bit: the current mode is below the target, so it is enabled
     // unconditionally (`Exec::pending_interrupt`).
-    csrs.mie = crate::cpu::riscv::irq::MTI;
+    csrs.mie = crate::irq::MTI;
     hart.set_csrs(csrs);
     *table.hart.lock() = Arc::downgrade(&hart);
     hart
@@ -583,7 +583,7 @@ fn declining_hart(engine: Engine) -> Hart {
     let hart = Hart::new(cfg).with_engine(engine);
     hart.attach_space(Arc::new(space));
     let mut csrs = hart.csrs();
-    csrs.priv_mode = crate::cpu::riscv::Priv::Supervisor;
+    csrs.priv_mode = crate::Priv::Supervisor;
     csrs.satp = (8 << 60) | (0x1000 >> 12);
     hart.set_csrs(csrs);
     hart
@@ -707,7 +707,7 @@ const HOST_COMPILES: bool = cfg!(any(
 /// it published is the same number.
 #[test]
 fn an_inlined_access_publishes_the_position_an_interpreted_one_publishes() {
-    use crate::core::sched::TickCursor;
+    use rsemu_core::sched::TickCursor;
 
     let interp = hart(Engine::Interp, &FAR_LOOP);
     let jit = hart(Engine::JitHost, &FAR_LOOP);
@@ -1217,7 +1217,7 @@ impl Bench {
     /// The counters, not the timing: a fixture whose two pages evict each
     /// other never serves a load inline at all, so `fast_loads` cannot say
     /// whether it reached the arm it was built for. These can.
-    fn shadow_stats(&mut self) -> crate::jit::TlbStats {
+    fn shadow_stats(&mut self) -> rsemu_jit::TlbStats {
         self.tlb
             .shadow_mut()
             .map_or_else(Default::default, |s| s.stats())
@@ -1380,7 +1380,7 @@ impl Bench {
 /// reachable — `Hart::jit_stats` reports only two of them.
 ///
 /// Returns the statistics and the ticks the run consumed.
-fn drive(program: &[u32], budget: u64, calls: usize) -> (crate::jit::DispatchStats, u64) {
+fn drive(program: &[u32], budget: u64, calls: usize) -> (rsemu_jit::DispatchStats, u64) {
     let mut b = Bench::new(program);
     let mut used = 0;
     for _ in 0..calls {
@@ -1395,7 +1395,7 @@ fn a_pending_interrupt_keeps_a_block_from_running_at_any_boundary() {
     // argument that a sixteen-block chain is as prompt as sixteen
     // one-block calls: `Exec::step` is what takes the trap, and a block
     // run instead would take it up to `lift::MAX_INSNS` instructions late.
-    use crate::cpu::riscv::csr::{irq, status};
+    use crate::csr::{irq, status};
     let mut b = Bench::new(&FAR_LOOP);
     assert!(
         matches!(b.admit(), Admit::Ready(_)),
@@ -1830,7 +1830,7 @@ fn the_wasm_backend_really_lowers_this_guests_blocks_and_agrees_about_them() {
 
 #[test]
 fn a_reset_throws_the_translations_away_and_the_run_still_agrees() {
-    use crate::core::device::{Device, ResetKind};
+    use rsemu_core::device::{Device, ResetKind};
     let interp = hart(Engine::Interp, &LOOP);
     let jit = hart(Engine::JitHost, &LOOP);
     for _ in 0..8 {
@@ -2488,7 +2488,7 @@ fn a_new_translation_generation_defeats_the_shortcut() {
 
 #[test]
 fn a_pending_interrupt_defeats_the_shortcut() {
-    use crate::cpu::riscv::csr::{irq, status};
+    use crate::csr::{irq, status};
     let (said, _) = boundary(&mut Bench::new(&FAR_LOOP), 0, |st, lines, _, _| {
         st.csrs.mie |= irq::MTI;
         st.csrs.mstatus |= status::MIE;
@@ -2631,7 +2631,7 @@ fn both_plans_at_once_are_the_two_plans_asked_one_at_a_time() {
     // and a translation generation that has moved since the shadow last
     // synchronised, which is the one case where the first of the two
     // calls does something the second does not.
-    use crate::cpu::riscv::csr::status;
+    use crate::csr::status;
     type World = (&'static str, fn() -> Bench);
     let worlds: [World; 3] = [
         ("bare", || Bench::new(&FAR_LOOP)),
@@ -2645,7 +2645,7 @@ fn both_plans_at_once_are_the_two_plans_asked_one_at_a_time() {
     ];
     for (name, world) in worlds {
         for shadow in [false, true] {
-            for bump in [0u64, 1, 1 << crate::jit::STAMP_BITS] {
+            for bump in [0u64, 1, 1 << rsemu_jit::STAMP_BITS] {
                 let what = format!("{name}, shadow {shadow}, bump {bump}");
                 let build = || {
                     let mut b = world();

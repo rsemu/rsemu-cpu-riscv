@@ -53,21 +53,21 @@
 //! double-precision registers.
 
 use super::Timing;
-use crate::core::exec::{Access as ExitAccess, Exit, ExitMask, ExitReason};
-use crate::core::idle;
-use crate::core::sched::Stops;
-use crate::core::space::{
+use rsemu_core::exec::{Access as ExitAccess, Exit, ExitMask, ExitReason};
+use rsemu_core::idle;
+use rsemu_core::sched::Stops;
+use rsemu_core::space::{
     AccessPurpose, AddressSpace, BusLockGuard, DirectSpan, MemAttrs, MonitorSlot,
 };
-use crate::core::spin::Watch;
-use crate::core::sync;
-use crate::core::value::Width;
+use rsemu_core::spin::Watch;
+use rsemu_core::sync;
+use rsemu_core::value::Width;
 
 use super::csr::{self, Csrs, Lines, Part, Priv, cause, irq, status};
 use super::isa::{self, Fmt, Op, Xlen};
 use super::mmu::{self, Access, Tlb};
 use super::{Config, PAGE_MASK};
-use crate::float::{self, B32, B64, Env, Flags, Format, Round};
+use rsemu_float::{B32, B64, Env, Flags, Format, Round};
 
 /// A trap the current instruction raised.
 ///
@@ -119,7 +119,7 @@ pub(super) struct State {
     /// the reservation.
     ///
     /// The other half is this hart's slot in the space's
-    /// [`ExclusiveMonitor`](crate::core::space::ExclusiveMonitor), which
+    /// [`ExclusiveMonitor`](rsemu_core::space::ExclusiveMonitor), which
     /// carries the same reservation keyed by its *physical* address so that a
     /// sibling hart's store can break it. An `SC` needs both to agree.
     ///
@@ -306,7 +306,7 @@ pub(super) struct Exec<'a> {
     /// after it are in pipeline stages already counted.
     paid: bool,
     /// What to add to [`State::cycles`] to get this hart's position in its
-    /// clock domain, as [`TickCursor::set`](crate::core::sched::TickCursor::set)
+    /// clock domain, as [`TickCursor::set`](rsemu_core::sched::TickCursor::set)
     /// wants it. Zero for a hart driven a step at a time, whose cycle count
     /// *is* its position; a scheduled stretch re-anchors it every call
     /// (`Hart::run_stretch`), so that a reset — which zeroes the count —
@@ -902,7 +902,7 @@ impl<'a> Exec<'a> {
     /// read **once** rather than once per tick: nothing between two ticks of
     /// one charge can write that CSR, because a charge is a single call with
     /// no guest instruction inside it and nothing else runs inside one. The
-    /// loop this replaces in [`IrHost::charge`](crate::ir::IrHost::charge) ran
+    /// loop this replaces in [`IrHost::charge`](rsemu_ir::IrHost::charge) ran
     /// two additions, that test and a third addition per tick, for a static
     /// column `lift` makes one or two. `cpu::x86::engine`'s `charge` already
     /// had the scaled form. Guest-visible state is identical by construction:
@@ -1099,7 +1099,7 @@ impl<'a> Exec<'a> {
     ///   answer uniformly over cannot be cached at all, and one it refuses
     ///   outright is remembered as slow rather than left to be re-resolved.
     /// * **The topology and the guest's own fence.** Both ride in
-    ///   [`jit::Epoch`](crate::jit::Epoch) and are read live here, so a fill
+    ///   [`jit::Epoch`](rsemu_jit::Epoch) and are read live here, so a fill
     ///   never lands in a table that is stale in either — which matters
     ///   because a hart is reachable through paths that never enter the
     ///   dispatcher at all, `Hart::step` among them.
@@ -1115,7 +1115,7 @@ impl<'a> Exec<'a> {
         mode: Priv,
         translating: bool,
     ) {
-        use crate::ir::AccessKind;
+        use rsemu_ir::AccessKind;
         let set = match kind {
             Access::Load => AccessKind::Load,
             Access::Store => AccessKind::Store,
@@ -1127,12 +1127,12 @@ impl<'a> Exec<'a> {
         let Some(shadow) = tlb.shadow_mut() else {
             return;
         };
-        let epoch = crate::jit::Epoch {
+        let epoch = rsemu_jit::Epoch {
             topology: shadow.topology_generation(),
             translation: st.csrs.translation_gen,
         };
         shadow.sync(epoch);
-        let ctx = crate::jit::Context {
+        let ctx = rsemu_jit::Context {
             level: mode.bits() as u8,
             translating,
         };
@@ -1176,8 +1176,8 @@ impl<'a> Exec<'a> {
     /// `effective_priv` distinguishes a fetch from everything else and nothing
     /// finer.
     #[cfg(all(feature = "cpu-riscv-lift", feature = "jit"))]
-    pub(super) fn mem_plan(&mut self, kind: Access) -> Option<crate::jit::MemPlan> {
-        use crate::ir::AccessKind;
+    pub(super) fn mem_plan(&mut self, kind: Access) -> Option<rsemu_jit::MemPlan> {
+        use rsemu_ir::AccessKind;
         let set = match kind {
             Access::Load => AccessKind::Load,
             Access::Store => AccessKind::Store,
@@ -1185,13 +1185,13 @@ impl<'a> Exec<'a> {
         };
         let mode = self.effective_priv(kind);
         let translating = mmu::translation_active(&self.st.csrs, mode);
-        let ctx = crate::jit::Context {
+        let ctx = rsemu_jit::Context {
             level: mode.bits() as u8,
             translating,
         };
         let Exec { st, tlb, .. } = self;
         let shadow = tlb.shadow_mut()?;
-        let epoch = crate::jit::Epoch {
+        let epoch = rsemu_jit::Epoch {
             topology: shadow.topology_generation(),
             translation: st.csrs.translation_gen,
         };
@@ -1208,17 +1208,17 @@ impl<'a> Exec<'a> {
     /// else and nothing finer, so under `MPRV` a load and a store are
     /// redirected to the same privilege.
     #[cfg(all(feature = "cpu-riscv-lift", feature = "jit"))]
-    pub(super) fn mem_plans(&mut self) -> Option<(crate::jit::MemPlan, crate::jit::MemPlan)> {
+    pub(super) fn mem_plans(&mut self) -> Option<(rsemu_jit::MemPlan, rsemu_jit::MemPlan)> {
         let mode = self.effective_priv(Access::Load);
         debug_assert_eq!(mode, self.effective_priv(Access::Store));
         let translating = mmu::translation_active(&self.st.csrs, mode);
-        let ctx = crate::jit::Context {
+        let ctx = rsemu_jit::Context {
             level: mode.bits() as u8,
             translating,
         };
         let Exec { st, tlb, .. } = self;
         let shadow = tlb.shadow_mut()?;
-        let epoch = crate::jit::Epoch {
+        let epoch = rsemu_jit::Epoch {
             topology: shadow.topology_generation(),
             translation: st.csrs.translation_gen,
         };
@@ -1443,7 +1443,7 @@ impl<'a> Exec<'a> {
     /// sibling that stores in between clears no slot, because this hart's slot
     /// is not live yet, and the `SC` that follows commits against a value that
     /// is already stale. Claiming first makes
-    /// [`ExclusiveMonitor`](crate::core::space::ExclusiveMonitor)'s own promise
+    /// [`ExclusiveMonitor`](rsemu_core::space::ExclusiveMonitor)'s own promise
     /// true of the load itself.
     ///
     /// This is necessary and it is not sufficient — the claim still lands after
@@ -1486,7 +1486,7 @@ impl<'a> Exec<'a> {
     /// licenses to fail spuriously, an `amoadd.w` would not go round again; it
     /// would return and store a wrong answer. So the primitive has to be an
     /// exclusion held across the read and the write, which is what
-    /// [`BusLock`](crate::core::space::BusLock) is and what the monitor
+    /// [`BusLock`](rsemu_core::space::BusLock) is and what the monitor
     /// deliberately is not.
     ///
     /// **`LR`/`SC`** is optimistic and does have a retry loop, so the monitor
@@ -1568,7 +1568,7 @@ impl<'a> Exec<'a> {
     /// The address space's topology generation, as the space itself counts it.
     ///
     /// Read at block entry and again after every store that reaches
-    /// [`IrHost::store`](crate::ir::IrHost::store), because a store to a
+    /// [`IrHost::store`](rsemu_ir::IrHost::store), because a store to a
     /// device that remaps retires the host pointers a backend took out of the
     /// shadow TLB once for the whole block. One relaxed atomic load.
     #[cfg(all(feature = "cpu-riscv-lift", feature = "jit"))]
@@ -1906,7 +1906,7 @@ impl<'a> Exec<'a> {
     /// (`Exec::fetch_span`), which is the read the cache would have made and
     /// the value it would have returned.
     #[inline]
-    fn read_fetched(&mut self, phys: u64, width: Width) -> crate::core::space::MemResult<u64> {
+    fn read_fetched(&mut self, phys: u64, width: Width) -> rsemu_core::space::MemResult<u64> {
         let kept = if phys & !PAGE_MASK == self.fetch_page
             && let Some(span) = &self.fetch_span
             && span.generation() == self.space.generation()
@@ -1942,11 +1942,7 @@ impl<'a> Exec<'a> {
     /// every event a device had when it began. That is also what a
     /// translated block does, which fetches nothing at all.
     #[inline(never)]
-    fn read_fetched_paged(
-        &mut self,
-        phys: u64,
-        width: Width,
-    ) -> crate::core::space::MemResult<u64> {
+    fn read_fetched_paged(&mut self, phys: u64, width: Width) -> rsemu_core::space::MemResult<u64> {
         self.fetch_owed = false;
         self.publish_position();
         let attrs = self.attrs.with_purpose(AccessPurpose::FETCH);
@@ -3456,10 +3452,10 @@ impl<'a> Exec<'a> {
                 let rm = rm()?;
                 let (x, y) = (self.fs(rs1), self.fs(rs2));
                 let (v, f) = match op {
-                    Op::FaddS => float::add::<B32>(x, y, rm),
-                    Op::FsubS => float::sub::<B32>(x, y, rm),
-                    Op::FmulS => float::mul::<B32>(x, y, rm),
-                    _ => float::div::<B32>(x, y, rm),
+                    Op::FaddS => rsemu_float::add::<B32>(x, y, rm),
+                    Op::FsubS => rsemu_float::sub::<B32>(x, y, rm),
+                    Op::FmulS => rsemu_float::mul::<B32>(x, y, rm),
+                    _ => rsemu_float::div::<B32>(x, y, rm),
                 };
                 self.set_fs(rd, v);
                 self.raise(f);
@@ -3468,23 +3464,23 @@ impl<'a> Exec<'a> {
                 let rm = rm()?;
                 let (x, y) = (self.f(rs1), self.f(rs2));
                 let (v, f) = match op {
-                    Op::FaddD => float::add::<B64>(x, y, rm),
-                    Op::FsubD => float::sub::<B64>(x, y, rm),
-                    Op::FmulD => float::mul::<B64>(x, y, rm),
-                    _ => float::div::<B64>(x, y, rm),
+                    Op::FaddD => rsemu_float::add::<B64>(x, y, rm),
+                    Op::FsubD => rsemu_float::sub::<B64>(x, y, rm),
+                    Op::FmulD => rsemu_float::mul::<B64>(x, y, rm),
+                    _ => rsemu_float::div::<B64>(x, y, rm),
                 };
                 self.set_f(rd, v);
                 self.raise(f);
             }
             Op::FsqrtS => {
                 let rm = rm()?;
-                let (v, f) = float::sqrt::<B32>(self.fs(rs1), rm);
+                let (v, f) = rsemu_float::sqrt::<B32>(self.fs(rs1), rm);
                 self.set_fs(rd, v);
                 self.raise(f);
             }
             Op::FsqrtD => {
                 let rm = rm()?;
-                let (v, f) = float::sqrt::<B64>(self.f(rs1), rm);
+                let (v, f) = rsemu_float::sqrt::<B64>(self.f(rs1), rm);
                 self.set_f(rd, v);
                 self.raise(f);
             }
@@ -3502,7 +3498,7 @@ impl<'a> Exec<'a> {
                     Op::FnmsubS => (x ^ sign, z),
                     _ => (x ^ sign, z ^ sign),
                 };
-                let (v, f) = float::fma::<B32>(x, y, z, rm);
+                let (v, f) = rsemu_float::fma::<B32>(x, y, z, rm);
                 self.set_fs(rd, v);
                 self.raise(f);
             }
@@ -3516,7 +3512,7 @@ impl<'a> Exec<'a> {
                     Op::FnmsubD => (x ^ sign, z),
                     _ => (x ^ sign, z ^ sign),
                 };
-                let (v, f) = float::fma::<B64>(x, y, z, rm);
+                let (v, f) = rsemu_float::fma::<B64>(x, y, z, rm);
                 self.set_f(rd, v);
                 self.raise(f);
             }
@@ -3543,9 +3539,9 @@ impl<'a> Exec<'a> {
             Op::FminS | Op::FmaxS => {
                 let (x, y) = (self.fs(rs1), self.fs(rs2));
                 let (v, f) = if op == Op::FminS {
-                    float::min::<B32>(x, y, Env::RISCV)
+                    rsemu_float::min::<B32>(x, y, Env::RISCV)
                 } else {
-                    float::max::<B32>(x, y, Env::RISCV)
+                    rsemu_float::max::<B32>(x, y, Env::RISCV)
                 };
                 self.set_fs(rd, v);
                 self.raise(f);
@@ -3553,9 +3549,9 @@ impl<'a> Exec<'a> {
             Op::FminD | Op::FmaxD => {
                 let (x, y) = (self.f(rs1), self.f(rs2));
                 let (v, f) = if op == Op::FminD {
-                    float::min::<B64>(x, y, Env::RISCV)
+                    rsemu_float::min::<B64>(x, y, Env::RISCV)
                 } else {
-                    float::max::<B64>(x, y, Env::RISCV)
+                    rsemu_float::max::<B64>(x, y, Env::RISCV)
                 };
                 self.set_f(rd, v);
                 self.raise(f);
@@ -3564,9 +3560,9 @@ impl<'a> Exec<'a> {
             Op::FeqS | Op::FltS | Op::FleS => {
                 let (x, y) = (self.fs(rs1), self.fs(rs2));
                 let (v, f) = match op {
-                    Op::FeqS => float::eq::<B32>(x, y),
-                    Op::FltS => float::lt::<B32>(x, y),
-                    _ => float::le::<B32>(x, y),
+                    Op::FeqS => rsemu_float::eq::<B32>(x, y),
+                    Op::FltS => rsemu_float::lt::<B32>(x, y),
+                    _ => rsemu_float::le::<B32>(x, y),
                 };
                 self.set_x(rd, u64::from(v));
                 self.raise(f);
@@ -3574,26 +3570,29 @@ impl<'a> Exec<'a> {
             Op::FeqD | Op::FltD | Op::FleD => {
                 let (x, y) = (self.f(rs1), self.f(rs2));
                 let (v, f) = match op {
-                    Op::FeqD => float::eq::<B64>(x, y),
-                    Op::FltD => float::lt::<B64>(x, y),
-                    _ => float::le::<B64>(x, y),
+                    Op::FeqD => rsemu_float::eq::<B64>(x, y),
+                    Op::FltD => rsemu_float::lt::<B64>(x, y),
+                    _ => rsemu_float::le::<B64>(x, y),
                 };
                 self.set_x(rd, u64::from(v));
                 self.raise(f);
             }
 
-            Op::FclassS => self.set_x(rd, float::classify::<B32>(self.fs(rs1)).riscv_fclass()),
-            Op::FclassD => self.set_x(rd, float::classify::<B64>(self.f(rs1)).riscv_fclass()),
+            Op::FclassS => self.set_x(
+                rd,
+                rsemu_float::classify::<B32>(self.fs(rs1)).riscv_fclass(),
+            ),
+            Op::FclassD => self.set_x(rd, rsemu_float::classify::<B64>(self.f(rs1)).riscv_fclass()),
 
             Op::FcvtSD => {
                 let rm = rm()?;
-                let (v, f) = float::convert::<B64, B32>(self.f(rs1), rm);
+                let (v, f) = rsemu_float::convert::<B64, B32>(self.f(rs1), rm);
                 self.set_fs(rd, v);
                 self.raise(f);
             }
             Op::FcvtDS => {
                 let rm = rm()?;
-                let (v, f) = float::convert::<B32, B64>(self.fs(rs1), rm);
+                let (v, f) = rsemu_float::convert::<B32, B64>(self.fs(rs1), rm);
                 self.set_f(rd, v);
                 self.raise(f);
             }
@@ -3603,21 +3602,21 @@ impl<'a> Exec<'a> {
                 let x = self.fs(rs1);
                 let (v, f) = match op {
                     Op::FcvtWS => {
-                        let (v, f) = float::to_signed::<B32>(x, 32, rm);
+                        let (v, f) = rsemu_float::to_signed::<B32>(x, 32, rm);
                         (v as u64, f)
                     }
                     // Even the unsigned word conversions sign-extend their
                     // result to XLEN, which Volume I calls out because it is
                     // surprising.
                     Op::FcvtWuS => {
-                        let (v, f) = float::to_unsigned::<B32>(x, 32, rm);
+                        let (v, f) = rsemu_float::to_unsigned::<B32>(x, 32, rm);
                         (v as u32 as i32 as u64, f)
                     }
                     Op::FcvtLS => {
-                        let (v, f) = float::to_signed::<B32>(x, 64, rm);
+                        let (v, f) = rsemu_float::to_signed::<B32>(x, 64, rm);
                         (v as u64, f)
                     }
-                    _ => float::to_unsigned::<B32>(x, 64, rm),
+                    _ => rsemu_float::to_unsigned::<B32>(x, 64, rm),
                 };
                 self.set_x(rd, v);
                 self.raise(f);
@@ -3627,18 +3626,18 @@ impl<'a> Exec<'a> {
                 let x = self.f(rs1);
                 let (v, f) = match op {
                     Op::FcvtWD => {
-                        let (v, f) = float::to_signed::<B64>(x, 32, rm);
+                        let (v, f) = rsemu_float::to_signed::<B64>(x, 32, rm);
                         (v as u64, f)
                     }
                     Op::FcvtWuD => {
-                        let (v, f) = float::to_unsigned::<B64>(x, 32, rm);
+                        let (v, f) = rsemu_float::to_unsigned::<B64>(x, 32, rm);
                         (v as u32 as i32 as u64, f)
                     }
                     Op::FcvtLD => {
-                        let (v, f) = float::to_signed::<B64>(x, 64, rm);
+                        let (v, f) = rsemu_float::to_signed::<B64>(x, 64, rm);
                         (v as u64, f)
                     }
-                    _ => float::to_unsigned::<B64>(x, 64, rm),
+                    _ => rsemu_float::to_unsigned::<B64>(x, 64, rm),
                 };
                 self.set_x(rd, v);
                 self.raise(f);
@@ -3647,10 +3646,10 @@ impl<'a> Exec<'a> {
                 let rm = rm()?;
                 let x = self.x(rs1);
                 let (v, f) = match op {
-                    Op::FcvtSW => float::from_signed::<B32>(x as i64, 32, rm),
-                    Op::FcvtSWu => float::from_unsigned::<B32>(x, 32, rm),
-                    Op::FcvtSL => float::from_signed::<B32>(x as i64, 64, rm),
-                    _ => float::from_unsigned::<B32>(x, 64, rm),
+                    Op::FcvtSW => rsemu_float::from_signed::<B32>(x as i64, 32, rm),
+                    Op::FcvtSWu => rsemu_float::from_unsigned::<B32>(x, 32, rm),
+                    Op::FcvtSL => rsemu_float::from_signed::<B32>(x as i64, 64, rm),
+                    _ => rsemu_float::from_unsigned::<B32>(x, 64, rm),
                 };
                 self.set_fs(rd, v);
                 self.raise(f);
@@ -3659,10 +3658,10 @@ impl<'a> Exec<'a> {
                 let rm = rm()?;
                 let x = self.x(rs1);
                 let (v, f) = match op {
-                    Op::FcvtDW => float::from_signed::<B64>(x as i64, 32, rm),
-                    Op::FcvtDWu => float::from_unsigned::<B64>(x, 32, rm),
-                    Op::FcvtDL => float::from_signed::<B64>(x as i64, 64, rm),
-                    _ => float::from_unsigned::<B64>(x, 64, rm),
+                    Op::FcvtDW => rsemu_float::from_signed::<B64>(x as i64, 32, rm),
+                    Op::FcvtDWu => rsemu_float::from_unsigned::<B64>(x, 32, rm),
+                    Op::FcvtDL => rsemu_float::from_signed::<B64>(x as i64, 64, rm),
+                    _ => rsemu_float::from_unsigned::<B64>(x, 64, rm),
                 };
                 self.set_f(rd, v);
                 self.raise(f);

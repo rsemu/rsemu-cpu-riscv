@@ -2,7 +2,7 @@
 //!
 //! CLAUDE.md, "CPU cores": an IR frontend *is differentially tested against
 //! the interpreter forever*, and the interpreter is the oracle. The comparison
-//! itself lives in [`cpu::riscv::differential`], because
+//! itself lives in [`rsemu_cpu_riscv::differential`], because
 //! `fuzz_targets/riscv_lift.rs` drives the same function; this file is the
 //! half of it that runs in a plain `cargo test`, offline, with no fuzzer and
 //! no downloaded corpus.

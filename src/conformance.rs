@@ -90,7 +90,7 @@ use alloc::sync::Arc;
 use alloc::vec::Vec;
 use std::path::Path;
 
-use crate::core::space::{AddressSpace, RamStore, Region, UnassignedPolicy};
+use rsemu_core::space::{AddressSpace, RamStore, Region, UnassignedPolicy};
 
 use super::csr::Extensions;
 use super::elf::Elf;
