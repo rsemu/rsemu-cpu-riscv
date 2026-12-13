@@ -1353,16 +1353,13 @@ impl<'a> Exec<'a> {
         Ok(phys)
     }
 
-    /// Volume I, "Load-Reserved/Store-Conditional Instructions". A sibling's
-    /// plain store bypasses the bus lock. Keep the monitor check for stores
-    /// of the same value and A -> B -> A sequences, then compare the value
-    /// LR saw at the write itself. A changed word fails SC even if the
-    /// store's monitor notification has yet to arrive.
-    ///
-    /// A same-value store or an entire ABA sequence between the final
-    /// monitor check and the host compare-exchange is still invisible.
-    /// Closing that window requires synchronizing ordinary stores with
-    /// the reservation check.
+    /// Volume I, "Load-Reserved/Store-Conditional Instructions". A
+    /// sibling's plain store bypasses the bus lock. On plain RAM the
+    /// space rechecks the physical claim and original value at commit.
+    /// An ordinary value store by a registered sibling must invalidate
+    /// the claim or wait for SC, even on a same-value or A -> B -> A
+    /// change. Comparing the data also detects a changed word when a
+    /// monitor notification has yet to arrive.
     fn store_conditional(&mut self, addr: u64, width: Width, value: u64) -> Result<bool, Trap> {
         if !self.reservation_holds(addr) {
             return Ok(false);
@@ -1377,12 +1374,17 @@ impl<'a> Exec<'a> {
             self.settle();
             return Ok(false);
         }
-        let exchanged = self
-            .space
-            .try_view()
-            .and_then(|view| view.compare_exchange_ram(phys, width, expected, value));
-        // A device must see just one write, with no extra read. Unsupported
-        // RAM widths follow the same bus-locked path as before.
+        let exchanged = match (self.space.try_view(), self.monitor) {
+            (Some(view), Some(slot)) => {
+                view.store_exclusive_ram(slot, phys, width, expected, value)
+            }
+            // More harts than slots. Retain the host comparison where
+            // available even though this hart has no shared claim.
+            (Some(view), None) => view.compare_exchange_ram(phys, width, expected, value),
+            // A changing mapping cannot turn SC into a plain RAM write.
+            (None, _) => Some(Ok(false)),
+        };
+        // A device must see just one write, with no extra read.
         let wrote = exchanged.unwrap_or_else(|| {
             self.tlb
                 .write_phys(self.space, phys, width, value, self.data_attrs)

@@ -686,16 +686,12 @@ fn a_reserved_word_with_its_high_bit_set_can_be_stored() {
 
 /// A plain store can reach RAM while the monitor still reports a live
 /// reservation. Write the backing store directly to hold that window open
-/// deterministically. SC must compare against what LR actually read.
-#[cfg(feature = "ram-wide")]
+/// deterministically. SC must compare against what LR actually read at
+/// both widths, including when RAM uses the byte fallback.
 #[test]
 fn a_changed_reserved_word_fails_the_store_even_before_monitor_notification() {
-    let widths: &[u32] = if cfg!(any(target_pointer_width = "64", target_arch = "wasm32")) {
-        &[2, 3] // LR.W and LR.D
-    } else {
-        &[2]
-    };
-    for &size in widths {
+    for size in [2, 3] {
+        // LR.W and LR.D
         let program = [
             amo(0b00010, size, 10, 11, 0),  // lr a0, (a1)
             amo(0b00011, size, 13, 11, 12), // sc a3, a2, (a1)
@@ -720,35 +716,31 @@ fn a_changed_reserved_word_fails_the_store_even_before_monitor_notification() {
 /// store and an A -> B -> A sequence must each invalidate the LR.
 #[test]
 fn a_store_restoring_the_reserved_value_still_invalidates_the_reservation() {
-    for first in [7, 42] {
-        let program = [
-            amo(0b00010, 2, 10, 11, 0),  // lr.w a0, (a1)
-            amo(0b00011, 2, 13, 11, 12), // sc.w a3, a2, (a1)
-        ];
-        let h = Harness::rv64gc(&program);
-        let word = BASE + 0x400;
-        h.hart.set_x(11, word);
-        h.hart.set_x(12, 99);
-        h.put_u64(word, 7);
-        h.steps(1);
-        let space = h.hart.space().unwrap();
-        let store = |value| {
-            space
-                .write(
-                    word,
-                    rsemu_core::value::Width::U32,
-                    value,
-                    MemAttrs::DEFAULT,
-                )
-                .unwrap();
-        };
-        store(first);
-        if first != 7 {
-            store(7);
+    use rsemu_core::value::Width;
+
+    for (size, width) in [(2, Width::U32), (3, Width::U64)] {
+        for first in [7, 42] {
+            let program = [
+                amo(0b00010, size, 10, 11, 0),  // lr a0, (a1)
+                amo(0b00011, size, 13, 11, 12), // sc a3, a2, (a1)
+            ];
+            let h = Harness::rv64gc(&program);
+            let word = BASE + 0x400;
+            h.hart.set_x(11, word);
+            h.hart.set_x(12, 99);
+            h.put_u64(word, 7);
+            h.steps(1);
+            let space = h.hart.space().unwrap();
+            let store = |value| space.write(word, width, value, MemAttrs::DEFAULT).unwrap();
+            store(first);
+            if first != 7 {
+                store(7);
+            }
+            h.steps(1);
+            assert_eq!(h.hart.x(13), 1);
+            assert_eq!(h.get_u64(word), 7);
+            assert_eq!(space.monitor().outstanding(), 0);
         }
-        h.steps(1);
-        assert_eq!(h.hart.x(13), 1);
-        assert_eq!(h.get_u64(word), 7);
     }
 }
 

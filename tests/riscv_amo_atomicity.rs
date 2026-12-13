@@ -505,7 +505,8 @@ fn amoswap_racing_a_plain_store_preserves_every_release() {
 /// success of SC.W can change the value, so a stale read-back catches a
 /// plain store overwritten after the reservation was checked. The attempts
 /// are bounded even if every SC fails. Volume II, mhartid, selects the role.
-#[cfg(feature = "ram-wide")]
+/// This also holds on byte-backed RAM. Any successful conditional store
+/// writes the same bytes, and a racing ordinary store breaks its claim.
 #[test]
 fn a_store_conditional_cannot_undo_a_plain_word_store() {
     let mut words = prologue();
