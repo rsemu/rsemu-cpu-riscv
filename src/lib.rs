@@ -1,4 +1,7 @@
 //! RISC-V — an RV64GC / RV32 interpreter with the privileged architecture.
+
+// Keep the summary when this component is disabled. The links below need its API.
+#![cfg(feature = "cpu-riscv")]
 //!
 //! `ROADMAP.md` §6 picks RISC-V as the first architecture to boot a real
 //! operating system, because it is the smallest credible target that boots
@@ -93,7 +96,6 @@
 //! particular no emulator source of any licence was opened for any part of
 //! this core.
 
-#![cfg(feature = "cpu-riscv")]
 #![cfg_attr(not(feature = "std"), no_std)]
 #![cfg_attr(docsrs, feature(doc_cfg))]
 
