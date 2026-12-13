@@ -775,15 +775,22 @@ impl DecodeCache {
     /// and `zc`.
     #[inline]
     fn slot(&mut self, raw: u32, xlen: Xlen, zc: Zc) -> &mut Decoded {
-        if self.profile != Some((xlen, zc)) || self.slots.is_empty() {
+        if self.profile != Some((xlen, zc)) {
             self.reset(xlen, zc);
         }
+        self.entry(raw)
+    }
+
+    /// A profile is installed only once the table is populated.
+    #[inline]
+    fn entry(&mut self, raw: u32) -> &mut Decoded {
         // A multiplicative hash, so that the opcode and the register fields —
         // the bits that vary least and most — both reach the index.
         let index = (raw.wrapping_mul(0x9e37_79b9) >> 22) as usize & (Self::SLOTS - 1);
         &mut self.slots[index]
     }
 
+    #[cold]
     fn reset(&mut self, xlen: Xlen, zc: Zc) {
         self.slots.clear();
         self.slots.resize(
@@ -809,24 +816,30 @@ impl DecodeCache {
 
     /// [`decode_expanded`], remembered.
     ///
-    /// A row does not depend on the `Zc` selection, so the memo is asked with
-    /// whichever one it already holds answers for.
-    #[inline]
+    /// A row is independent of the compressed extensions. Only the
+    /// register width can invalidate the table on this path.
+    #[inline(always)]
     pub fn decode_expanded(&mut self, word: u32, xlen: Xlen) -> Option<&'static Insn> {
-        let zc = match self.profile {
-            Some((_, zc)) => zc,
-            None => Zc::NONE,
-        };
-        let slot = self.slot(word, xlen, zc);
-        if !(slot.asked == Asked::Word && slot.raw == word) {
-            *slot = Decoded {
-                raw: word,
-                asked: Asked::Word,
-                word: None,
-                insn: decode_expanded(word, xlen),
-            };
+        if !matches!(self.profile, Some((width, _)) if width == xlen) {
+            self.reset(xlen, self.profile.map_or(Zc::NONE, |(_, zc)| zc));
         }
-        slot.insn
+        let slot = self.entry(word);
+        if slot.asked == Asked::Word && slot.raw == word {
+            return slot.insn;
+        }
+        Self::fill_word(slot, word, xlen)
+    }
+
+    #[inline(never)]
+    fn fill_word(slot: &mut Decoded, word: u32, xlen: Xlen) -> Option<&'static Insn> {
+        let insn = decode_expanded(word, xlen);
+        *slot = Decoded {
+            raw: word,
+            asked: Asked::Word,
+            word: None,
+            insn,
+        };
+        insn
     }
 
     /// [`expand`], remembered.

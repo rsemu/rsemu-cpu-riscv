@@ -1274,6 +1274,27 @@ fn compressed_instructions_execute_as_their_expansions() {
 }
 
 #[test]
+fn cached_fetch_charges_only_the_parcels_the_instruction_uses() {
+    let h = Harness::rv64gc(&[addi(1, 0, 1)]);
+    // A compressed instruction sharing an aligned word with the start
+    // of a regular one, then another compressed instruction and a full
+    // aligned word. Keep the same fetch page throughout the budget.
+    h.put_half(4, 0x4515); // c.li a0, 5
+    let split = addi(11, 10, 9);
+    h.put_half(6, split as u16);
+    h.put_half(8, (split >> 16) as u16);
+    h.put_half(10, 0x0505); // c.addi a0, 1
+    h.put_u64(BASE + 12, u64::from(addi(12, 11, 7)));
+
+    assert_eq!(h.hart.run_budget(8), 8);
+    assert_eq!(h.hart.cycles(), 8);
+    assert_eq!(h.hart.pc(), BASE + 16);
+    assert_eq!(h.hart.x(10), 6);
+    assert_eq!(h.hart.x(11), 14);
+    assert_eq!(h.hart.x(12), 21);
+}
+
+#[test]
 fn a_compressed_instruction_is_illegal_on_a_core_without_c() {
     let h = Harness::rv64i(&[]);
     h.put_half(0, 0x4515);

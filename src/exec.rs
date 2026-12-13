@@ -61,7 +61,7 @@ use rsemu_core::space::{
 };
 use rsemu_core::spin::Watch;
 use rsemu_core::sync;
-use rsemu_core::value::Width;
+use rsemu_core::value::{Endian, Width};
 
 use super::csr::{self, Csrs, Lines, Part, Priv, cause, irq, status};
 use super::isa::{self, Fmt, Op, Xlen};
@@ -1770,9 +1770,8 @@ impl<'a> Exec<'a> {
     /// Fetch the instruction at `pc`.
     ///
     /// Returns the 32-bit encoding, the raw encoding for `mtval`, and the
-    /// instruction's length. The two halves are fetched separately because
-    /// they may lie on different pages and the second one may be the half that
-    /// faults.
+    /// instruction's length. A fetch that could cross a page keeps the
+    /// halves separate because only the second one may fault.
     ///
     /// The fourth part is the row the word decodes to, when fetching it
     /// already found that out: a compressed instruction's expansion and its
@@ -1853,12 +1852,10 @@ impl<'a> Exec<'a> {
         read.ok().map(|word| word as u32)
     }
 
-    /// The instruction at `pc` fetched as the halfword fetches
-    /// [`Exec::fetch_half`] would make — two for a thirty-two-bit one, whose
-    /// word this returns, and one for a sixteen-bit one, whose halfword it
-    /// returns alone — where every one of them is certain to be served from
-    /// the kept fetch page: `None`, with nothing charged or read, wherever
-    /// that is not certain, and the caller fetches the slow way.
+    /// The instruction at `pc` on the kept fetch page. For a compressed
+    /// instruction only the low half of the result is significant.
+    /// Return `None` before charging anything if either half might need
+    /// translation or a bus access.
     ///
     /// Certain means: not a Hazard3 (whose fetch is one access, `fetch_word`),
     /// no idle-loop iteration being recorded (which asks of each fetch
@@ -1897,12 +1894,22 @@ impl<'a> Exec<'a> {
         if span.generation() != self.space.generation() {
             return None;
         }
-        let low = span.read_value(at, Width::U16)?;
-        let (high, halves) = if isa::is_32bit(low as u16) {
-            (span.read_value(at + 2, Width::U16)?, 2)
+        // The whole word is within one executable RAM or ROM span. A
+        // wider host read here cannot touch a device or a second mapping.
+        // Big-endian mappings still need each parcel converted separately.
+        let word = if at & 3 == 0 && span.endian() == Endian::Little {
+            span.read_value(at, Width::U32)? as u32
         } else {
-            (0, 1)
+            let low = span.read_value(at, Width::U16)? as u32;
+            if isa::is_32bit(low as u16) {
+                low | ((span.read_value(at + 2, Width::U16)? as u32) << 16)
+            } else {
+                low
+            }
         };
+        // Charge the guest fetches individually, including publication
+        // at the first half and a stop check at each half.
+        let halves = 1 + u64::from(isa::is_32bit(word as u16));
         for _ in 0..halves {
             self.charge();
             if self.fetch_owed {
@@ -1911,7 +1918,7 @@ impl<'a> Exec<'a> {
             }
             self.settle();
         }
-        Some((low as u32) | ((high as u32) << 16))
+        Some(word)
     }
 
     /// One instruction halfword at `pc`: [`Exec::read_once`] for a fetch,
