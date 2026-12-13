@@ -499,3 +499,34 @@ fn amoswap_racing_a_plain_store_preserves_every_release() {
     assert_eq!(out.atomic, 0, "an AMO overwrote the owner's release");
     assert_eq!(out.plain, acquired, "two harts entered the lock together");
 }
+
+/// Hart 0 tries to store back exactly what LR.W read. Hart 1 stores a
+/// sequence of distinct words and checks each one immediately. No legal
+/// success of SC.W can change the value, so a stale read-back catches a
+/// plain store overwritten after the reservation was checked. The attempts
+/// are bounded even if every SC fails. Volume II, mhartid, selects the role.
+#[cfg(feature = "ram-wide")]
+#[test]
+fn a_store_conditional_cannot_undo_a_plain_word_store() {
+    let mut words = prologue();
+    words.push(0xf140_2073 | (A4 << 7)); // csrr a4, mhartid
+    words.push(bne(A4, 0, 6 * 4)); // hart 1: writer
+    words.push(LR);
+    words.push(SC);
+    words.push(addi(A2, A2, -1));
+    words.push(bne(A2, 0, -3 * 4)); // retry loop
+    words.push(bne(A1, 0, 6 * 4)); // a1 is one: park
+    words.push(sw(A2, A0, 0)); // writer
+    words.push(lw(A4, A0, 0));
+    words.push(bne(A4, A2, 3 * 4)); // mismatch: park early with a2 nonzero
+    words.push(addi(A2, A2, -1));
+    words.push(bne(A2, 0, -4 * 4));
+    words.push(PARK);
+
+    let space = space(&words);
+    let harts = run_concurrently(&space, &words);
+    let out = outcome(&space);
+    assert_eq!(out.bus, 2 * N, "each attempt issues both LR and SC");
+    assert_eq!(harts[1].x(A2), 0, "a plain store read back stale");
+    assert_eq!(out.atomic, 1, "the last plain store must survive");
+}

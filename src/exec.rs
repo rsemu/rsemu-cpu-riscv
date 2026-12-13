@@ -128,6 +128,10 @@ pub(super) struct State {
     /// which involves a translation. See the monitor's module docs for why the
     /// shared half is deliberately not serialized.
     pub reservation: Option<u64>,
+    /// Physical address, width and unextended value observed by LR. Like
+    /// the global monitor, this is derived state. A restore clears the
+    /// global claim and a fresh LR supplies the next comparison value.
+    reserved_read: Option<(u64, Width, u64)>,
     /// Bus accesses since reset.
     pub cycles: u64,
     /// Cycles already executed past the last budget, owed to the next one.
@@ -211,6 +215,7 @@ impl State {
             pc: cfg.xlen.trunc(cfg.reset_vector),
             csrs: Csrs::for_part(cfg.part, cfg.xlen, cfg.ext, cfg.hartid, cfg.pmp_count),
             reservation: None,
+            reserved_read: None,
             cycles: 0,
             debt: 0,
             wfi: false,
@@ -1330,6 +1335,77 @@ impl<'a> Exec<'a> {
         }
     }
 
+    /// Issue the store half of an AMO or a live SC. Both need the store
+    /// translation, cycle accounting and device catch-up before accessing RAM.
+    fn begin_atomic_store(&mut self, vaddr: u64, width: Width) -> Result<u64, Trap> {
+        let phys = self.translate(vaddr, Access::Store, width.bytes())?;
+        let space = self.space;
+        if let Some(t) = self.idle.as_deref_mut()
+            && t.watching_stores()
+        {
+            let kind = space.store_kind(phys, width);
+            t.store(phys, width.bytes() as u8, kind, space);
+        }
+        if !self.paid {
+            self.charge();
+        }
+        self.publish_position();
+        Ok(phys)
+    }
+
+    /// Volume I, "Load-Reserved/Store-Conditional Instructions". A sibling's
+    /// plain store bypasses the bus lock. Keep the monitor check for stores
+    /// of the same value and A -> B -> A sequences, then compare the value
+    /// LR saw at the write itself. A changed word fails SC even if the
+    /// store's monitor notification has yet to arrive.
+    ///
+    /// A same-value store or an entire ABA sequence between the final
+    /// monitor check and the host compare-exchange is still invisible.
+    /// Closing that window requires synchronizing ordinary stores with
+    /// the reservation check.
+    fn store_conditional(&mut self, addr: u64, width: Width, value: u64) -> Result<bool, Trap> {
+        if !self.reservation_holds(addr) {
+            return Ok(false);
+        }
+        let Some((reserved, size, expected)) = self.st.reserved_read else {
+            // Restoring a snapshot can leave only the virtual address.
+            return Ok(false);
+        };
+        let phys = self.begin_atomic_store(addr, width)?;
+        // A translation or device catch-up can itself trigger a store.
+        if phys != reserved || width != size || !self.reservation_holds(addr) {
+            self.settle();
+            return Ok(false);
+        }
+        let exchanged = self
+            .space
+            .try_view()
+            .and_then(|view| view.compare_exchange_ram(phys, width, expected, value));
+        // A device must see just one write, with no extra read. Unsupported
+        // RAM widths follow the same bus-locked path as before.
+        let wrote = exchanged.unwrap_or_else(|| {
+            self.tlb
+                .write_phys(self.space, phys, width, value, self.data_attrs)
+                .map(|()| true)
+        });
+        self.settle();
+        match wrote {
+            Ok(stored) => {
+                if stored {
+                    self.note_write(phys);
+                }
+                Ok(stored)
+            }
+            Err(_) => {
+                self.st.faults = self.st.faults.wrapping_add(1);
+                Err(Trap {
+                    cause: cause::STORE_ACCESS,
+                    tval: addr,
+                })
+            }
+        }
+    }
+
     /// [`Exec::write_once`] for an AMO: everything it does, with the store
     /// made as **one host atomic read-modify-write** of `apply` where the
     /// word is plain RAM (`SpaceView::update_ram`), returning the value the
@@ -1348,18 +1424,8 @@ impl<'a> Exec<'a> {
         value: u64,
         apply: impl FnMut(u64) -> u64,
     ) -> Result<Option<u64>, Trap> {
-        let phys = self.translate(vaddr, Access::Store, width.bytes())?;
+        let phys = self.begin_atomic_store(vaddr, width)?;
         let space = self.space;
-        if let Some(t) = self.idle.as_deref_mut()
-            && t.watching_stores()
-        {
-            let kind = space.store_kind(phys, width);
-            t.store(phys, width.bytes() as u8, kind, space);
-        }
-        if !self.paid {
-            self.charge();
-        }
-        self.publish_position();
         let atomic = space
             .try_view()
             .and_then(|view| view.update_ram(phys, width, apply));
@@ -1464,7 +1530,10 @@ impl<'a> Exec<'a> {
         let phys = self.translate(vaddr, Access::Load, width.bytes())?;
         self.take_reservation(vaddr, phys);
         match self.read_at(vaddr, phys, width, Access::Load) {
-            Ok(value) => Ok(value),
+            Ok(value) => {
+                self.st.reserved_read = Some((phys, width, value));
+                Ok(value)
+            }
             Err(trap) => {
                 self.drop_reservation();
                 Err(trap)
@@ -1560,6 +1629,7 @@ impl<'a> Exec<'a> {
     /// Give up the reservation, in both monitors.
     fn drop_reservation(&mut self) {
         self.st.reservation = None;
+        self.st.reserved_read = None;
         if let Some(monitor) = self.monitor {
             monitor.clear();
         }
@@ -2581,23 +2651,12 @@ impl<'a> Exec<'a> {
                         tval: a,
                     });
                 }
-                // Both halves have to agree. The local one says *which*
-                // address was reserved; the global one says whether anything —
-                // this hart, a sibling, a DMA engine — has written the
-                // reservation set since. An `SC` that ignored the second is
-                // the lost update `usermode::proof` reproduces.
-                let held = self.reservation_holds(a);
-                // The reservation is given up whether the store succeeds or
-                // not: Volume I requires an SC to end the reservation, which
-                // is what stops a livelock of retries.
+                let width = Width::from_bytes(bytes).expect("4 or 8");
+                let stored = self.store_conditional(a, width, b);
+                // Volume I: SC consumes the reservation on either outcome.
+                // Drop it on the fault path too, before propagating the trap.
                 self.drop_reservation();
-                if held {
-                    let width = Width::from_bytes(bytes).expect("4 or 8");
-                    self.write_once(a, width, b)?;
-                    self.set_x(rd, 0);
-                } else {
-                    self.set_x(rd, 1);
-                }
+                self.set_x(rd, u64::from(!stored?));
                 self.st.load_rd = rd as u8 | 0x80;
             }
             Op::AmoswapW

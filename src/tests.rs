@@ -666,6 +666,92 @@ fn an_intervening_store_breaks_the_reservation() {
     assert_eq!(h.hart.x(13), 1);
 }
 
+/// RV64 sign-extends an LR.W into the destination register, but the
+/// compare-exchange is on the unextended word.
+#[test]
+fn a_reserved_word_with_its_high_bit_set_can_be_stored() {
+    let h = Harness::rv64gc(&[
+        amo(0b00010, 2, 10, 11, 0),  // lr.w a0, (a1)
+        amo(0b00011, 2, 13, 11, 12), // sc.w a3, a2, (a1)
+    ]);
+    let word = BASE + 0x400;
+    h.hart.set_x(11, word);
+    h.hart.set_x(12, 99);
+    h.put_u64(word, 0x8000_0001);
+    h.steps(2);
+    assert_eq!(h.hart.x(10), 0xffff_ffff_8000_0001);
+    assert_eq!(h.hart.x(13), 0);
+    assert_eq!(h.get_u64(word), 99);
+}
+
+/// A plain store can reach RAM while the monitor still reports a live
+/// reservation. Write the backing store directly to hold that window open
+/// deterministically. SC must compare against what LR actually read.
+#[cfg(feature = "ram-wide")]
+#[test]
+fn a_changed_reserved_word_fails_the_store_even_before_monitor_notification() {
+    let widths: &[u32] = if cfg!(any(target_pointer_width = "64", target_arch = "wasm32")) {
+        &[2, 3] // LR.W and LR.D
+    } else {
+        &[2]
+    };
+    for &size in widths {
+        let program = [
+            amo(0b00010, size, 10, 11, 0),  // lr a0, (a1)
+            amo(0b00011, size, 13, 11, 12), // sc a3, a2, (a1)
+            amo(0b00011, size, 14, 11, 12), // sc again
+        ];
+        let h = Harness::rv64gc(&program);
+        let word = BASE + 0x400;
+        h.hart.set_x(11, word);
+        h.hart.set_x(12, 99);
+        h.put_u64(word, 0x8000_0001);
+        h.steps(1);
+        let changed = if size == 2 { 7 } else { 0x1_8000_0001 };
+        h.put_u64(word, changed);
+        h.steps(2);
+        assert_eq!(h.hart.x(13), 1, "SC overwrote a plain store");
+        assert_eq!(h.hart.x(14), 1, "a failed SC consumes the reservation");
+        assert_eq!(h.get_u64(word), changed);
+    }
+}
+
+/// Value equality alone cannot implement the reservation set. A same-value
+/// store and an A -> B -> A sequence must each invalidate the LR.
+#[test]
+fn a_store_restoring_the_reserved_value_still_invalidates_the_reservation() {
+    for first in [7, 42] {
+        let program = [
+            amo(0b00010, 2, 10, 11, 0),  // lr.w a0, (a1)
+            amo(0b00011, 2, 13, 11, 12), // sc.w a3, a2, (a1)
+        ];
+        let h = Harness::rv64gc(&program);
+        let word = BASE + 0x400;
+        h.hart.set_x(11, word);
+        h.hart.set_x(12, 99);
+        h.put_u64(word, 7);
+        h.steps(1);
+        let space = h.hart.space().unwrap();
+        let store = |value| {
+            space
+                .write(
+                    word,
+                    rsemu_core::value::Width::U32,
+                    value,
+                    MemAttrs::DEFAULT,
+                )
+                .unwrap();
+        };
+        store(first);
+        if first != 7 {
+            store(7);
+        }
+        h.steps(1);
+        assert_eq!(h.hart.x(13), 1);
+        assert_eq!(h.get_u64(word), 7);
+    }
+}
+
 /// Two harts, one address space, one word — the reason the reservation cannot
 /// live inside a hart.
 ///
