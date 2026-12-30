@@ -51,6 +51,7 @@ fn collect(machine: &Machine, hosts: &HostObjects, table: &mut Table) {
             ("invalidated.interpreted", stats.smc_interpreted),
             ("retired", stats.retired),
             ("interpreted", stats.interpreted),
+            ("wait-cycles", hart.jit_wait_cycles()),
             ("fast-loads", stats.fast_loads),
             ("fast-stores", stats.fast_stores),
         ];

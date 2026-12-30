@@ -46,6 +46,16 @@ you need.
 The rsemu dependencies declared by this crate are `rsemu-float`, `rsemu-core`,
 `rsemu-ir`, `rsemu-jit`.
 
+## Measuring translated execution
+
+With `cpu-riscv-lift` and `jit`, `Hart::jit_stats()` reports instructions
+retired in translated blocks and steps handed to the interpreter. A
+`WFI` instruction retires once. The time spent waiting afterwards appears
+separately in `Hart::jit_wait_cycles()` and the CLI's
+`cpu.<hart>.wait-cycles` row under `--trace cpu`. An idle Linux guest can
+spend billions of cycles asleep. Compare instruction counts to measure
+translation coverage and use the wait counter to explain idle time.
+
 ## Developing
 
 Clone [rsemu-dev](https://github.com/rsemu/rsemu-dev) and run these commands

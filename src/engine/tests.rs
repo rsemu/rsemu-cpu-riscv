@@ -3258,3 +3258,86 @@ fn a_hart_without_a_code_generator_never_grows_a_shadow() {
     }
     assert!(!interp.has_shadow(), "the oracle asked for a shadow");
 }
+
+/// The wait instruction retires once. A stalled hart visits the same PC
+/// every cycle without interpreting the instruction there.
+#[test]
+fn a_stalled_wfi_does_not_inflate_interpreter_coverage() {
+    const WFI: u32 = 0x1050_0073;
+    let h = hart(Engine::Jit, &[WFI, 0x0010_0513]);
+    h.run_budget(2);
+    assert!(h.is_waiting());
+    let before = h.jit_stats().unwrap();
+    h.run_budget(4_097);
+    let after = h.jit_stats().unwrap();
+    assert_eq!(after.interpreted, before.interpreted);
+    assert_eq!(after.retired, before.retired);
+    assert_eq!(h.instret(), 1);
+    assert_eq!(h.cycles(), 4_099);
+    assert_eq!(h.jit_wait_cycles(), 4_097);
+    assert_eq!(h.pc(), 4);
+}
+
+/// The wait ends even when the interrupt is locally enabled but masked
+/// globally. In that case the hart resumes at the next instruction.
+#[test]
+fn a_wait_batch_preserves_budget_cuts_clock_inhibit_and_wakeup() {
+    use crate::csr::{irq, status};
+    const PROGRAM: [u32; 3] = [0x1050_0073, 0x0010_0513, 0x0000_006f];
+    for engine in [Engine::Jit, Engine::JitHost, Engine::JitWasm] {
+        for global in [false, true] {
+            for inhibit in [0, 1] {
+                let a = hart(Engine::Interp, &PROGRAM);
+                let b = hart(engine, &PROGRAM);
+                for h in [&a, &b] {
+                    let mut csrs = h.csrs();
+                    csrs.mie = irq::MTI;
+                    csrs.mcountinhibit = inhibit;
+                    if global {
+                        csrs.mstatus |= status::MIE;
+                    }
+                    csrs.mtvec = 8;
+                    h.set_csrs(csrs);
+                    // The external interrupt is locally disabled.
+                    h.set_interrupt(irq::MEI, true);
+                }
+                let check = |budget| {
+                    assert_eq!(a.run_budget(budget), b.run_budget(budget));
+                    assert_eq!(a.cycles(), b.cycles());
+                    assert_eq!(a.csrs().mcycle, b.csrs().mcycle);
+                    assert_eq!(a.instret(), b.instret());
+                    assert_eq!(a.pc(), b.pc());
+                    assert_eq!(a.x(10), b.x(10));
+                    assert_eq!(a.is_waiting(), b.is_waiting());
+                    assert_eq!(a.csrs().mepc, b.csrs().mepc);
+                    assert_eq!(a.csrs().mcause, b.csrs().mcause);
+                };
+                for ticks in [1, 1, 1, 255, 256, 257, 1003] {
+                    check(ticks);
+                }
+                assert!(b.is_waiting());
+                assert_eq!(b.jit_wait_cycles(), b.cycles() - 2);
+                for h in [&a, &b] {
+                    h.set_interrupt(irq::MTI, true);
+                }
+                check(1);
+                check(3);
+                assert!(!b.is_waiting());
+                assert_eq!(b.x(10), u64::from(!global));
+            }
+        }
+    }
+}
+
+#[test]
+fn a_latched_reset_ends_a_wait_before_another_tick() {
+    let h = hart(Engine::Jit, &[0x1050_0073]);
+    h.run_budget(100);
+    assert!(h.is_waiting());
+    let waited = h.jit_wait_cycles();
+    h.request_reset();
+    h.run_budget(2);
+    assert_eq!(h.cycles(), 2);
+    assert_eq!(h.instret(), 1);
+    assert_eq!(h.jit_wait_cycles(), waited);
+}

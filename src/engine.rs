@@ -438,6 +438,8 @@ pub(super) struct Jit {
     unlifted: Unlifted,
     retired: u64,
     interpreted: u64,
+    /// Cycles spent stalled after WFI, separate from interpreter work.
+    pub(super) wait_cycles: u64,
     /// Translations an *interpreted* store invalidated.
     ///
     /// Counted here rather than read off `DispatchStats::smc`, which only sees
@@ -479,7 +481,8 @@ pub struct Stats {
     pub smc_interpreted: u64,
     /// Guest instructions that retired **inside** a block.
     pub retired: u64,
-    /// Guest instructions the interpreter executed, one per call.
+    /// Single steps handed to the interpreter, including interrupt
+    /// delivery. A stalled WFI contributes no steps until it wakes.
     pub interpreted: u64,
     /// Compiled loads served from an **inlined** software-TLB probe, with no
     /// call back into this hart's memory path.
@@ -542,6 +545,7 @@ impl Jit {
             unlifted: Unlifted::new(),
             retired: 0,
             interpreted: 0,
+            wait_cycles: 0,
             smc: 0,
         }
     }
@@ -1049,6 +1053,7 @@ pub(super) fn advance(
         unlifted,
         retired,
         interpreted,
+        wait_cycles,
         smc,
     } = jit;
     let mut exec = Exec::new(state, tlb, space, cfg, lines, exits, monitor)
@@ -1056,6 +1061,22 @@ pub(super) fn advance(
         .with_spin(spin)
         .with_stretch(0, stops, remaining, 0);
     let pc = exec.st.pc;
+
+    // A stalled WFI has no fetch, memory access or instruction to retire.
+    // Keep sampling exactly the inputs a fresh step would see, including
+    // locally enabled interrupts masked by the global enable. Only the
+    // counter updates and dispatch are batched. Bound the time before
+    // handing the lock back and checking the caller's exit flag.
+    if exec.st.wfi && exec.sleeping() {
+        const MAX_WAIT: u64 = 256;
+        let mut cycles = 1;
+        while cycles < remaining.min(MAX_WAIT) && !exec.reset_requested() && exec.sleeping() {
+            cycles += 1;
+        }
+        exec.charge_n(cycles);
+        *wait_cycles = wait_cycles.wrapping_add(cycles);
+        return (cycles, None, exec.room());
+    }
 
     // The entry work for the *first* block, done here rather than through
     // [`Frontend::enter`], because the overwhelmingly common answer on a real

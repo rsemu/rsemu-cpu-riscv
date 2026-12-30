@@ -933,6 +933,20 @@ impl Hart {
         self.session.lock().jit.as_ref().map(|jit| jit.stats())
     }
 
+    /// Cycles the translated engine spent waiting for an interrupt after
+    /// WFI. These cycles advance time without retiring any instruction.
+    /// Returns zero if no translated engine has run.
+    #[cfg(all(feature = "cpu-riscv-lift", feature = "jit"))]
+    #[cfg_attr(docsrs, doc(cfg(all(feature = "cpu-riscv-lift", feature = "jit"))))]
+    #[must_use]
+    pub fn jit_wait_cycles(&self) -> u64 {
+        self.session
+            .lock()
+            .jit
+            .as_ref()
+            .map_or(0, |jit| jit.wait_cycles)
+    }
+
     /// This hart's configuration.
     #[must_use]
     pub fn config(&self) -> Config {
@@ -1327,7 +1341,7 @@ impl Hart {
             if let Some(timer) = time_src {
                 state.csrs.mtime = timer.load(Ordering::Relaxed);
             }
-            let Some(space) = space.clone() else {
+            let Some(space) = space.as_ref() else {
                 return (0, None, remaining);
             };
             let jit = jit.as_mut().expect("just installed");
@@ -1335,7 +1349,7 @@ impl Hart {
                 jit,
                 state,
                 tlb,
-                &space,
+                space,
                 &cfg,
                 &self.lines,
                 exits,
