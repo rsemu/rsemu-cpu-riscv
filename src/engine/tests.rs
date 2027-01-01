@@ -3275,6 +3275,12 @@ fn a_stalled_wfi_does_not_inflate_interpreter_coverage() {
     assert_eq!(h.instret(), 1);
     assert_eq!(h.cycles(), 4_099);
     assert_eq!(h.jit_wait_cycles(), 4_097);
+    use rsemu_core::{Diagnostic, device::Device};
+    let sample = h.diagnostics();
+    assert!(sample.contains(&Diagnostic::new("jit_wait_cycles", 4_097)));
+    assert!(sample.contains(&Diagnostic::new("jit_interpreted", after.interpreted)));
+    assert!(sample.contains(&Diagnostic::new("jit_retired", after.retired)));
+    assert_eq!(h.diagnostics(), sample);
     assert_eq!(h.pc(), 4);
 }
 

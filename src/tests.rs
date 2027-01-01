@@ -1562,6 +1562,28 @@ fn the_priority_order_is_the_specifications_not_the_numeric_one() {
 }
 
 #[test]
+fn interpreter_diagnostics_sample_a_stalled_hart_without_waking_it() {
+    use rsemu_core::Diagnostic;
+    let h = Harness::rv64i(&[WFI, addi(12, 0, 1)]);
+    h.steps(3);
+    let hart = &h.hart;
+    let sample = hart.diagnostics();
+    let (hits, misses) = hart.tlb_stats();
+    for field in [
+        Diagnostic::new("waiting", true),
+        Diagnostic::new("cycles", hart.cycles()),
+        Diagnostic::new("instret", 1),
+        Diagnostic::new("tlb_hits", hits),
+        Diagnostic::new("tlb_misses", misses),
+    ] {
+        assert!(sample.contains(&field));
+    }
+    assert!(!sample.iter().any(|d| d.name.starts_with("jit_")));
+    assert_eq!(hart.diagnostics(), sample);
+    assert!(hart.is_waiting());
+}
+
+#[test]
 fn wfi_stalls_until_an_interrupt_arrives() {
     let h = Harness::rv64i(&[
         addi(10, 0, irq::MTI as i32),

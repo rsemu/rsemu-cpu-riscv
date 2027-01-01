@@ -2000,6 +2000,45 @@ fn pin_mask(port: &str) -> Option<u64> {
 }
 
 impl Device for Hart {
+    fn diagnostics(&self) -> Vec<rsemu_core::Diagnostic> {
+        use rsemu_core::Diagnostic;
+        let session = self.session.lock();
+        let s = &session.state;
+        let (hits, misses) = session.tlb.stats();
+        let fields = alloc::vec![
+            Diagnostic::new("pc", format_args!("{:#x}", s.pc)),
+            Diagnostic::new("cycles", s.cycles),
+            Diagnostic::new("cycle_debt", s.debt),
+            Diagnostic::new("instret", s.csrs.minstret),
+            Diagnostic::new("waiting", s.wfi),
+            Diagnostic::new("bus_faults", s.faults),
+            Diagnostic::new("tlb_hits", hits),
+            Diagnostic::new("tlb_misses", misses),
+        ];
+        #[cfg(all(feature = "cpu-riscv-lift", feature = "jit"))]
+        if let Some(jit) = session.jit.as_ref() {
+            let stats = jit.stats();
+            let mut fields = fields;
+            fields.extend([
+                Diagnostic::new("jit_blocks", stats.blocks),
+                Diagnostic::new("jit_compiled", stats.compiled),
+                Diagnostic::new("jit_chained", stats.chained),
+                Diagnostic::new("jit_translated", stats.translated),
+                Diagnostic::new("jit_retired", stats.retired),
+                Diagnostic::new("jit_interpreted", stats.interpreted),
+                Diagnostic::new("jit_wait_cycles", jit.wait_cycles),
+                Diagnostic::new("jit_fast_loads", stats.fast_loads),
+                Diagnostic::new("jit_fast_stores", stats.fast_stores),
+                Diagnostic::new("jit_smc", stats.smc),
+                Diagnostic::new("jit_smc_interpreted", stats.smc_interpreted),
+                Diagnostic::new("jit_wasm_instantiated", stats.wasm_instantiated),
+                Diagnostic::new("jit_wasm_embedded", stats.wasm_embedded),
+            ]);
+            return fields;
+        }
+        fields
+    }
+
     fn class(&self) -> &'static DeviceClass {
         &CLASS
     }

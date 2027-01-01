@@ -48,6 +48,15 @@ The rsemu dependencies declared by this crate are `rsemu-float`, `rsemu-core`,
 
 ## Measuring translated execution
 
+`Device::diagnostics()` reports the current PC, cycle count and debt,
+`instret` (the guest's MINSTRET value), WFI state, bus faults and TLB
+hits and misses. After the first translated run it also exposes the
+`JitStats` counters with a `jit_` prefix and `jit_wait_cycles`. For
+example, a hart asleep in WFI can accrue wait cycles with no increase
+in `jit_interpreted` or `jit_retired`. Use `jit_wasm_embedded` to check
+whether the browser actually entered the generated WebAssembly.
+Reading the fields leaves counters and pending interrupts intact.
+
 With `cpu-riscv-lift` and `jit`, `Hart::jit_stats()` reports instructions
 retired in translated blocks and steps handed to the interpreter. A
 `WFI` instruction retires once. The time spent waiting afterwards appears
